@@ -57,6 +57,11 @@ export type McpHttpOptions = CreateToolsOptions & {
   tiers?: ReadonlySet<Tier> | undefined;
   name?: string | undefined;
   version?: string | undefined;
+  /**
+   * The MCP `instructions` this server answers `initialize` with. Absent = none. upAPI's hosted
+   * route passes `HOSTED_CONNECTION_INSTRUCTIONS` (./account-tools.ts) for OAuth connections.
+   */
+  instructions?: string | undefined;
   /** Overrides the `?tools=` query parameter. Defaults to `resolveToolMode(request)`. */
   mode?: McpToolMode | undefined;
   /**
@@ -260,7 +265,10 @@ export async function handleUpapiMcpRequest(
       version: options.version ?? SERVER_VERSION,
       icons: SERVER_ICONS,
     },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: { tools: {} },
+      ...(options.instructions ? { instructions: options.instructions } : {}),
+    },
   );
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({

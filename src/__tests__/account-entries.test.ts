@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleUpapiMcpRequest } from '../http.js';
-import { ACCOUNT_TOOL_DEFS, createAccountToolEntries } from '../account-tools.js';
+import {
+  ACCOUNT_TOOL_DEFS,
+  HOSTED_CONNECTION_INSTRUCTIONS,
+  createAccountToolEntries,
+} from '../account-tools.js';
 import { selectListedTools } from '../table.js';
 import { createUpapiToolSpecs } from '../tools.js';
 import { DenialError } from '../denial.js';
@@ -25,6 +29,41 @@ async function run(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 2026-10-27 test-only JSON-RPC envelope
   return (JSON.parse(await res.text()) as { result: any }).result;
 }
+
+describe('request_scopes asks for a workspace switch as well as tiers', () => {
+  const def = ACCOUNT_TOOL_DEFS.find((d) => d.name === 'request_scopes')!;
+  it('takes tiers, workspace, or both, neither required on its own', () => {
+    const schema = def.inputSchema as { properties: Record<string, unknown>; required?: string[] };
+    expect(Object.keys(schema.properties).sort()).toEqual(['tiers', 'workspace']);
+    expect(schema.required).toBeUndefined();
+    expect(def.description).toContain('workspace');
+  });
+  it('a host can answer initialize with the hosted connection instructions', async () => {
+    const result = await run(
+      'initialize',
+      {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+      },
+      { caller, accountCaller: caller, instructions: HOSTED_CONNECTION_INSTRUCTIONS },
+    );
+    expect(result.instructions).toBe(HOSTED_CONNECTION_INSTRUCTIONS);
+    expect(HOSTED_CONNECTION_INSTRUCTIONS).toContain('request_scopes with { workspace }');
+  });
+  it('a host that passes none answers initialize without instructions', async () => {
+    const result = await run(
+      'initialize',
+      {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+      },
+      { caller },
+    );
+    expect(result.instructions).toBeUndefined();
+  });
+});
 
 describe('account tools on the wire', () => {
   it('are listed in every mode next to the operation tools', () => {

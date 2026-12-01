@@ -137,6 +137,19 @@ function def(
   };
 }
 
+/**
+ * The MCP `instructions` of a hosted (OAuth) connection: what an agent needs before its first
+ * refusal about permissions or workspaces. Kept short; the tool descriptions carry the detail.
+ */
+export const HOSTED_CONNECTION_INSTRUCTIONS = `upAPI runs API operations (search_ops, call_op) and account tools for the signed-in user.
+
+This connection works in ONE of the user's workspaces at a time: that workspace's plan and quota pay for every call, and account tools act on it. list_granted_scopes shows its permissions.
+
+A refused call returns JSON with a "code" and usually a "next": the tool to call and its arguments.
+- SCOPE_MISSING: call request_scopes with the tiers in next.args. It returns a link for the user to open and approve.
+- ORG_MISMATCH with next.tool request_scopes: the user asked for another of their workspaces. Call request_scopes with { workspace } from next.args and hand the user the link. On approval this connection moves to that workspace (it does not cover both): every later call works in, and is billed to, the new one. Nothing changes until they approve.
+- CONFIRMATION_REQUIRED: tell the user what will happen, and only after they agree, repeat the call with next.args.confirmToken.`;
+
 export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
   // billing
   def(
@@ -432,8 +445,13 @@ export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
     'request_scopes',
     'read',
     'Request permissions',
-    'Returns a click-ready link where the user grants more permission tiers to this connection.',
-    obj({ tiers: { type: 'array', items: s('Tier') } }, ['tiers']),
+    'Returns a click-ready link where the user grants more permission tiers to this connection, moves it to another of their workspaces (workspace), or both. Nothing changes until they approve.',
+    obj({
+      tiers: { type: 'array', items: s('Tier') },
+      workspace: s(
+        'Workspace id to move this connection to (it works in one workspace at a time). Pass the id from an ORG_MISMATCH next.',
+      ),
+    }),
     ['action:updateTiersAction'],
   ),
   // connections
