@@ -179,7 +179,7 @@ export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
     obj({ action: s('Action', { enum: ['cancel', 'resume', 'refund', 'portal'] }), ...CONFIRM }, [
       'action',
     ]),
-    ['client:revenuecat-portal'],
+    ['client:revenuecat-portal', 'route:POST /api/billing/cancel'],
   ),
   // account
   def('get_profile', 'read', 'Get profile', 'Your name, email, workspace and role.', obj(), [
