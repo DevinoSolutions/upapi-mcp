@@ -74,6 +74,14 @@ export type McpHttpOptions = CreateToolsOptions & {
   /** Whether this caller may SEARCH the catalog. Defaults to true. */
   canSearch?: boolean | undefined;
   /**
+   * Tool names `tools/list` leaves out for this request, whatever the mode.
+   * A presentation decision like every other listing choice here: an unlisted
+   * tool stays callable by name, under the same tiers. upAPI's hosted route
+   * passes the tools OpenAI's review refused when the caller is ChatGPT
+   * (apps/web/src/lib/mcp/chatgpt-listing.ts).
+   */
+  unlistedTools?: ReadonlySet<string> | undefined;
+  /**
    * Called when a `tools/call` names a tool this request does not serve, just
    * before the `NOT_FOUND` result goes back — so a client still calling a name
    * from an older tool list leaves a trace instead of failing silently.
@@ -251,12 +259,13 @@ export async function handleUpapiMcpRequest(
     ? createAccountToolEntries({ caller: options.accountCaller, tiers: options.tiers })
     : [];
   const accountByName = new Map(accountEntries.map((e) => [e.name, e]));
+  const unlisted = options.unlistedTools;
   const listed = selectListedTools(specs, {
     mode,
     canExecute,
     canSearch,
     accountTools: accountEntries,
-  });
+  }).filter((tool) => !unlisted?.has(tool.name));
 
   const server = new Server(
     {
