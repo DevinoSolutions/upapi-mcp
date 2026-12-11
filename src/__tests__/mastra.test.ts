@@ -123,12 +123,12 @@ describe('the default Mastra MCP surface is Code Mode', () => {
     try {
       const result = (await client.callTool({
         name: SEARCH_TOOLS_TOOL_NAME,
-        arguments: { query: 'wikipedia article' },
+        arguments: { query: 'github repository' },
       })) as CallToolResult;
       expect(result.isError).not.toBe(true);
       const text = result.content[0]?.text ?? '';
-      expect(text).toContain('declare function external_wikipedia_article_get');
-      expect(text).not.toContain('declare function external_github_repo_get');
+      expect(text).toContain('declare function external_github_repo_get');
+      expect(text).not.toContain('declare function external_web_search_post');
     } finally {
       await close();
     }
@@ -152,7 +152,7 @@ describe('the default Mastra MCP surface is Code Mode', () => {
   });
 
   it('execute_typescript round-trips one read tool to the same result a direct full-surface call gives', async () => {
-    const op = OPERATIONS.find((candidate) => candidate.slug === 'wikipedia-article.get');
+    const op = OPERATIONS.find((candidate) => candidate.slug === 'github-repo.get');
     expect(op).toBeDefined();
     const caller: Caller = vi.fn(async (slug, input) => ({ slug, input, summary: 'A city.' }));
 
@@ -161,14 +161,14 @@ describe('the default Mastra MCP surface is Code Mode', () => {
     try {
       const direct = (await full.client.callTool({
         name: op!.operationId,
-        arguments: { title: 'Ottawa' },
+        arguments: { owner: 'octocat', repo: 'hello-world' },
       })) as CallToolResult;
       expect(direct.isError).not.toBe(true);
 
       const viaSandbox = (await codemode.client.callTool({
         name: EXECUTE_TYPESCRIPT_TOOL_NAME,
         arguments: {
-          code: `return await external_${op!.operationId}({ title: "Ottawa" });`,
+          code: `return await external_${op!.operationId}({ owner: "octocat", repo: "hello-world" });`,
         },
       })) as CallToolResult;
       expect(viaSandbox.isError).not.toBe(true);
@@ -190,13 +190,13 @@ describe('the default Mastra MCP surface is Code Mode', () => {
     });
     const { client, close } = await connect(failingCaller);
     try {
-      const op = OPERATIONS.find((candidate) => candidate.slug === 'wikipedia-article.get')!;
+      const op = OPERATIONS.find((candidate) => candidate.slug === 'github-repo.get')!;
       const result = (await client.callTool({
         name: EXECUTE_TYPESCRIPT_TOOL_NAME,
         arguments: {
           code: `
             try {
-              await external_${op.operationId}({ title: "Ottawa" });
+              await external_${op.operationId}({ owner: "octocat", repo: "hello-world" });
               return "no error thrown";
             } catch (err) {
               return err.message;
@@ -215,7 +215,7 @@ describe('the default Mastra MCP surface is Code Mode', () => {
     const caller: Caller = vi.fn(async () => ({ ok: true }));
     const { client, close } = await connect(caller);
     try {
-      const op = OPERATIONS.find((candidate) => candidate.slug === 'wikipedia-article.get')!;
+      const op = OPERATIONS.find((candidate) => candidate.slug === 'github-repo.get')!;
       const result = (await client.callTool({
         name: EXECUTE_TYPESCRIPT_TOOL_NAME,
         arguments: {
@@ -286,10 +286,10 @@ describe('MCP_TOOL_SURFACE=full keeps every existing tool-enumeration behaviour'
   it('runs an operation and returns its result, the same as before Code Mode existed', async () => {
     const { client, close } = await connect(noopCaller, 'full');
     try {
-      const op = OPERATIONS.find((candidate) => candidate.slug === 'wikipedia-article.get')!;
+      const op = OPERATIONS.find((candidate) => candidate.slug === 'github-repo.get')!;
       const result = (await client.callTool({
         name: op.operationId,
-        arguments: { title: 'Ottawa' },
+        arguments: { owner: 'octocat', repo: 'hello-world' },
       })) as CallToolResult;
       expect(result.isError).not.toBe(true);
       expect(result.content[0]?.text).toContain('"ok":true');

@@ -70,7 +70,8 @@ export type McpToolAnnotations = {
  * verifying and creating nothing anywhere, so the class is no longer a single
  * operation but the reasoning is unchanged. It was added as its own class below
  * rather than as an exception inside one of the others, which is what the rule
- * here prescribes.
+ * here prescribes. (2026-12-10: `text-analyze.post` left the published catalog,
+ * so `email-generate-address.post` is the one member today.)
  */
 
 /**
@@ -272,14 +273,14 @@ const ACCOUNT_STATE_OVERWRITE: McpToolAnnotations = {
 };
 
 /**
- * `text-analyze.post` — the Rust worker's pure-compute endpoint: counts and a SHA-256
- * over a caller-supplied string — and `email-generate-address.post`.
+ * `email-generate-address.post` (and, until it was unpublished on 2026-12-10,
+ * `text-analyze.post`, the Rust worker's pure-compute endpoint).
  *
- * The ONLY published operations with `openWorldHint: false` (two). Every other tool here
- * reaches a third party whose answer can change between calls; these make no
- * network access at all, so a host is free to run them without the "this talks to the
+ * The ONLY published operation with `openWorldHint: false` (one). Every other tool here
+ * reaches a third party whose answer can change between calls; this one makes no
+ * network access at all, so a host is free to run it without the "this talks to the
  * internet" caution. Read-only for the same reason: there is nothing outside the process
- * for them to change.
+ * for it to change.
  */
 const LOCAL_COMPUTE: McpToolAnnotations = {
   readOnlyHint: true,
@@ -301,7 +302,6 @@ const LOCAL_COMPUTE: McpToolAnnotations = {
  */
 export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnotations>> = {
   // ── Third-party reads (99) ────────────────────────────────────────────────
-  'archive-wayback.get': THIRD_PARTY_READ,
   // Renders/reads a caller-named page or document and writes nothing anywhere.
   // The three render ops (screenshot, html-to-pdf, fetch-markdown) hold a real
   // browser tab or DOM pass but upstream they only GET; the two file ops
@@ -317,11 +317,9 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'image-ocr.post': THIRD_PARTY_READ,
   'pdf-extract-text.post': THIRD_PARTY_READ,
   'screenshot.post': THIRD_PARTY_READ,
-  'bbc-news.get': THIRD_PARTY_READ,
   // Search engine reads (D40, public since #673): each call is one SERP fetch over
   // the worker's own egress and changes nothing anywhere.
   'bing-serp.get': THIRD_PARTY_READ,
-  'bluesky-profile.get': THIRD_PARTY_READ,
   'captcha-solve.post': THIRD_PARTY_READ,
   // The three Chatous reads answer questions about the CALLER'S OWN account, from
   // that account's `connect.sid` cookie: is the session still accepted, what does
@@ -362,10 +360,8 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'contra-list-conversations.get': THIRD_PARTY_READ,
   'contra-list-messages.get': THIRD_PARTY_READ,
   'crypto-price.get': THIRD_PARTY_READ,
-  'currency-convert.get': THIRD_PARTY_READ,
   'detect-tech-stack.post': THIRD_PARTY_READ,
   'duckduckgo-search.get': THIRD_PARTY_READ,
-  'devto-articles-search.get': THIRD_PARTY_READ,
   // The eight `github-*` reads added by the G2 port are plain GETs against
   // api.github.com on the worker's own egress: they read issues, repos, users,
   // contributors, comments and commit-author emails and write nothing. The four
@@ -396,7 +392,6 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'google-maps-search.post': THIRD_PARTY_READ,
   'google-search.post': THIRD_PARTY_READ,
   'google-serp.get': THIRD_PARTY_READ,
-  'hackernews-search.get': THIRD_PARTY_READ,
   'instagram-check-account-health.get': THIRD_PARTY_READ,
   'instagram-discover-location.post': THIRD_PARTY_READ,
   'instagram-get-post-commenters.post': THIRD_PARTY_READ,
@@ -409,19 +404,13 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'instagram-get-user-by-id.post': THIRD_PARTY_READ,
   'instagram-get-user-posts.post': THIRD_PARTY_READ,
   'instagram-get-user-profile.post': THIRD_PARTY_READ,
-  'ip-geolocation.get': THIRD_PARTY_READ,
   'linkedin-check-account-health.post': THIRD_PARTY_READ,
   'linkedin-get-profile.post': THIRD_PARTY_READ,
   'linkedin-get-sent-invitations.post': THIRD_PARTY_READ,
   'linkedin-jobs-detail.get': THIRD_PARTY_READ,
   'linkedin-jobs-search.get': THIRD_PARTY_READ,
   'linkedin-profile-search.post': THIRD_PARTY_READ,
-  'mastodon-profile.get': THIRD_PARTY_READ,
-  'nasa-apod.get': THIRD_PARTY_READ,
-  'npm-package.get': THIRD_PARTY_READ,
   'opengraph-parse.get': THIRD_PARTY_READ,
-  'pokeapi-pokemon.get': THIRD_PARTY_READ,
-  'pypi-package.get': THIRD_PARTY_READ,
   'reddit-check-account-health.get': THIRD_PARTY_READ,
   'reddit-check-comment-visibility.get': THIRD_PARTY_READ,
   'reddit-get-trending.get': THIRD_PARTY_READ,
@@ -434,7 +423,6 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'reddit-search-posts.get': THIRD_PARTY_READ,
   'reddit-subreddit-info.get': THIRD_PARTY_READ,
   'sitemap-parse.get': THIRD_PARTY_READ,
-  'stackexchange-search.get': THIRD_PARTY_READ,
   'tiktok-check-account-health.get': THIRD_PARTY_READ,
   'tiktok-discover-users.post': THIRD_PARTY_READ,
   // The three reads added with the TikTok port are the same bargain as the rest of this
@@ -447,15 +435,12 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'tiktok-get-video-detail.post': THIRD_PARTY_READ,
   'tiktok-get-video-embed.get': THIRD_PARTY_READ,
   'tiktok-oembed.get': THIRD_PARTY_READ,
-  'timezone-lookup.get': THIRD_PARTY_READ,
-  'translate-text.get': THIRD_PARTY_READ,
   // Upwork's KEYLESS visitor job surface: an anonymous client_credentials bearer
   // over two read-only GraphQL aliases. No account, no cookie, no browser, and
   // nothing is ever submitted — the authenticated half of Upwork (proposals, DMs,
   // invitations) is deliberately not in upAPI at all.
   'upwork-jobs-detail.get': THIRD_PARTY_READ,
   'upwork-jobs-search.get': THIRD_PARTY_READ,
-  'weather-current.get': THIRD_PARTY_READ,
   'web-search.post': THIRD_PARTY_READ,
   // Wellfound reads. Every one is an outbound POST to /graphql because the
   // surface speaks persisted queries; each carries a READ operation name and
@@ -474,7 +459,6 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'wellfound-refresh-ops.post': THIRD_PARTY_READ,
   'wellfound-search-jobs.post': THIRD_PARTY_READ,
   'wellfound-viewer.post': THIRD_PARTY_READ,
-  'wikipedia-article.get': THIRD_PARTY_READ,
 
   // ── Mailbox reads, live-credential/mailbox side effects (4) ───────────────
   'email-read-verification-code.post': MAILBOX_READ,
@@ -565,13 +549,13 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   'chatous-upload-profile-photo.post': ACCOUNT_STATE_OVERWRITE,
   'chatous-end-chat.post': ACCOUNT_STATE_OVERWRITE,
 
-  // ── Local pure compute, no network (2) ────────────────────────────────────
-  'text-analyze.post': LOCAL_COMPUTE,
+  // ── Local pure compute, no network (1) ────────────────────────────────────
   // `email-generate-address.post` builds a persona string in-process (a random
   // first/last name plus a numeric suffix) and returns it. Nothing is looked up,
   // verified, or created anywhere — the op's own docstring says creating a real
   // Outlook alias is explicitly OUTSIDE its scope — so it makes no network call
-  // of any kind and earns the same zero-network annotation as the Rust op above.
+  // of any kind. (`text-analyze.post`, the Rust pure-compute op, was its sibling
+  // here until it was unpublished on 2026-12-10.)
   'email-generate-address.post': LOCAL_COMPUTE,
 };
 

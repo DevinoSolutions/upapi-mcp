@@ -87,8 +87,8 @@ operations, a few kilobytes in total.
 
 A tool table is re-sent as context on every turn, so one tool per operation means tens of
 kilobytes of JSON Schema per turn and a table large enough to measurably degrade tool selection.
-`search_ops` + `call_op` stays flat as the catalog grows. `web-search.post`, `github-repo.get`,
-and `wikipedia-article.get` stay on the table as full tools so the common case needs no discovery
+`search_ops` + `call_op` stays flat as the catalog grows. `web-search.post` and `github-repo.get`
+stay on the table as full tools so the common case needs no discovery
 round-trip.
 
 There are two other tables. `?tools=full` gives every operation its own tool:
@@ -97,15 +97,15 @@ There are two other tables. `?tools=full` gives every operation its own tool:
 claude mcp add --transport http upAPI 'https://app.upapi.io/api/mcp?tools=full'
 ```
 
-`?tools=directory` gives a curated set of 11 **named** tools for the flagship operations —
-page-to-Markdown, screenshot, HTML-to-PDF, PDF text, OCR, transcription, GitHub repo, npm
-package, Wikipedia, currency — with read tools and write tools listed separately
+`?tools=directory` gives a curated set of 8 **named** tools for the flagship operations —
+page-to-Markdown, screenshot, HTML-to-PDF, PDF text, OCR, transcription and its result, GitHub
+repo — with read tools and write tools listed separately
 and no `call_op`. That is the shape AI-directory review criteria ask for (a catch-all dispatcher
 with a target parameter is a rejection, and so is a listing that advertises scraped sources, which
 is why the Maps trio and web search stay callable but are not listed there), and it is what the
-Claude Desktop Extension ships with. `?tools=claude` is the same shape over the 8 operations upAPI
+Claude Desktop Extension ships with. `?tools=claude` is the same shape over the 7 operations upAPI
 computes itself (page-to-Markdown, screenshot, HTML-to-PDF, PDF text, OCR, transcription and its
-result, text analysis) — the Claude connector listing. The local stdio server takes the same names in `UPAPI_TOOL_MODE`,
+result) — the Claude connector listing. The local stdio server takes the same names in `UPAPI_TOOL_MODE`,
 defaulting to `compact` — the same few-kilobyte shape the hosted endpoint defaults to. `full`
 remains available (`UPAPI_TOOL_MODE=full`) as the rollback for a client already configured
 against the one-tool-per-operation shape this server used to default to.

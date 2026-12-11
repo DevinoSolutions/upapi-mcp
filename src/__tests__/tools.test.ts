@@ -120,13 +120,14 @@ async function rpcResult(request: Request, caller = noopCaller): Promise<Record<
 /**
  * Operations that reach NOTHING outside the process, so `openWorldHint` is false.
  *
- * `text-analyze.post`, the Rust worker's pure-compute endpoint, plus (2026-09-22)
- * `email-generate-address.post`, which builds a persona string from an in-process
- * random draw and verifies/creates nothing anywhere. A list rather than a special
- * case in each assertion, so adding one is a single reviewed edit — and so the
- * two assertions below can never disagree about which operations are exempt.
+ * `email-generate-address.post` (2026-09-22), which builds a persona string from an
+ * in-process random draw and verifies/creates nothing anywhere. (`text-analyze.post`,
+ * the Rust worker's pure-compute endpoint, was the other until it was unpublished
+ * on 2026-12-10.) A list rather than a special case in each assertion, so adding
+ * one is a single reviewed edit — and so the two assertions below can never
+ * disagree about which operations are exempt.
  */
-const CLOSED_WORLD_SLUGS: readonly string[] = ['text-analyze.post', 'email-generate-address.post'];
+const CLOSED_WORLD_SLUGS: readonly string[] = ['email-generate-address.post'];
 
 /** The same set as MCP tool names (`operationId`: slug with `.`/`-` → `_`). */
 const CLOSED_WORLD_TOOL_NAMES: readonly string[] = OPERATIONS.filter((op) =>
@@ -207,11 +208,11 @@ describe('every tool declares how it behaves', () => {
   it('marks every tool openWorldHint, except the one that touches no network', () => {
     // The marketplace requirement, pinned: a published operation exists to reach a
     // system upAPI does not own. The carve-out this comment always invited is now
-    // taken, ONCE and by name: `text-analyze.post` is pure compute (counts + a
-    // SHA-256 over a caller-supplied string, in the Rust worker) and reaches
-    // nothing at all, so claiming openWorld would tell a host to be careful about
-    // a call that cannot leave the process. Naming it here rather than letting
-    // `OPERATION_ANNOTATIONS` say it quietly is the whole point of the assertion.
+    // taken, ONCE and by name: `email-generate-address.post` is pure compute (a
+    // persona string from an in-process random draw) and reaches nothing at all, so
+    // claiming openWorld would tell a host to be careful about a call that cannot
+    // leave the process. Naming it here rather than letting `OPERATION_ANNOTATIONS`
+    // say it quietly is the whole point of the assertion.
     for (const spec of createUpapiToolSpecs({ caller: noopCaller })) {
       expect(spec.annotations.openWorldHint, spec.slug).toBe(
         !CLOSED_WORLD_SLUGS.includes(spec.slug),

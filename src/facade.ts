@@ -34,18 +34,19 @@ import { CALL_OP_TOOL_NAME, SEARCH_OPS_TOOL_NAME } from './tool-names.js';
  *
  * These exist so the common case needs no discovery round-trip at all: an agent
  * asked to "look this up" can act immediately, and only reaches for `search_ops`
- * when it wants something else. Three, because each one costs its whole JSON
- * Schema in context and the budget test caps the compact table.
+ * when it wants something else. Two, because each one costs its whole JSON
+ * Schema in context and the budget test caps the compact table. (There were
+ * three until 2026-12-10, when `wikipedia-article.get` left the catalog with the
+ * other free-API wrappers: `docs/history/2026-12-10-lean-catalog.md`.)
  *
- * Chosen as the three highest-frequency intents an agent forms WITHOUT being
- * told upAPI exists — open-web retrieval, a repository lookup, an encyclopedic
- * fact — mapped onto the catalog:
+ * Chosen as the two highest-frequency intents an agent forms WITHOUT being
+ * told upAPI exists — open-web retrieval and a repository lookup — mapped
+ * onto the catalog:
  *
  *  - `web-search.post` — the general retrieval primitive; anything an agent
  *    cannot answer from context starts here.
  *  - `github-repo.get` — the dev-tools catalog's most requested single lookup,
  *    and the one an agent reaches for while reasoning about code.
- *  - `wikipedia-article.get` — grounded factual lookup with no query planning.
  *
  * `reddit-search-posts.get` would otherwise be an obvious third pick by raw
  * demand. It was kept out while the hosted surface withheld Social Media (until
@@ -53,11 +54,7 @@ import { CALL_OP_TOOL_NAME, SEARCH_OPS_TOOL_NAME } from './tool-names.js';
  * The facade must never widen the table, so the always-on set is intersected
  * with what the transport already decided to serve (see `createFacadeEntries`).
  */
-export const ALWAYS_ON_SLUGS: readonly string[] = [
-  'web-search.post',
-  'github-repo.get',
-  'wikipedia-article.get',
-];
+export const ALWAYS_ON_SLUGS: readonly string[] = ['web-search.post', 'github-repo.get'];
 
 /**
  * Anything a tool table can list and a client can call.
@@ -159,7 +156,7 @@ const SEARCH_INPUT_SCHEMA: Record<string, unknown> = {
     category: {
       type: 'string',
       description:
-        'Restrict to one catalog category, e.g. "Search", "Developer Tools", "Data". Case-insensitive.',
+        'Restrict to one catalog category, e.g. "Search", "Developer Tools", "Maps". Case-insensitive.',
     },
     limit: {
       type: 'integer',

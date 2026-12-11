@@ -35,7 +35,7 @@ import { describeTool, type UpapiToolSpec } from './tools.js';
  * either computed on upAPI's own infrastructure — upAPI runs the browser, the
  * PDF and OCR engines and the transcription GPU itself, so these are not
  * one-line wrappers an agent could write — or reads of an API the third party
- * publishes for that purpose (GitHub repositories, npm, Wikipedia, ECB rates);
+ * publishes for that purpose (GitHub repositories);
  * and (b) legible to a reviewer reading tool names alone.
  *
  * Deliberately NOT here: operations that read a third party by fetching its
@@ -47,9 +47,12 @@ import { describeTool, type UpapiToolSpec } from './tools.js';
  * external websites, relay queries, or integrate with third-party APIs without
  * proper authorization". The 2026-09-22 ChatGPT Apps rejection named exactly
  * that shape. Also off this listing since 2026-10-09 (owner decision):
- * `github-user.get` and `ip-geolocation.get`. Both stay served and callable by
- * name everywhere. `directory.test.ts` pins every exclusion so none can creep
- * back.
+ * `github-user.get` (still served and callable by name everywhere) and
+ * `ip-geolocation.get`, which left the catalog altogether on 2026-12-10 with the
+ * rest of the free-API wrappers (`docs/history/2026-12-10-lean-catalog.md`; it
+ * took `npm-package.get`, `wikipedia-article.get`, `currency-convert.get` and
+ * `text-analyze.post` out of the listings below with it). `directory.test.ts`
+ * pins every exclusion so none can creep back.
  *
  * Ordered by cluster, and every entry is asserted against the live catalog by
  * `directory.test.ts`: a renamed or retired slug fails the suite instead of
@@ -65,18 +68,14 @@ export const DIRECTORY_FLAGSHIP_SLUGS: readonly string[] = [
   'image-ocr.post',
   'audio-transcribe.post',
   'audio-transcribe-result.get',
-  // Developer lookups — official REST APIs.
+  // Developer lookups — the official GitHub REST API.
   'github-repo.get',
-  'npm-package.get',
-  // Reference data — official public APIs.
-  'wikipedia-article.get',
-  'currency-convert.get',
 ];
 
 /**
  * The operations the Claude listing (`?tools=claude`) advertises by name: only
  * the ones upAPI COMPUTES itself — its own browser, PDF engine, OCR engine,
- * transcription GPU and text analysis — and no read of any third-party API.
+ * transcription GPU — and no read of any third-party API.
  *
  * Every other operation stays served and callable by name on this table too;
  * like `directory`, this is a listing decision and never an access one.
@@ -91,8 +90,6 @@ export const CLAUDE_LISTING_SLUGS: readonly string[] = [
   'image-ocr.post',
   'audio-transcribe.post',
   'audio-transcribe-result.get',
-  // Pure compute, no network.
-  'text-analyze.post',
 ];
 
 /**

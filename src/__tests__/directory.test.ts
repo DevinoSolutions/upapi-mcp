@@ -98,10 +98,10 @@ describe('the flagship list tracks the live catalog', () => {
     );
   });
 
-  it('is the 11 tools the listing copy quotes', () => {
+  it('is the 8 tools the listing copy quotes', () => {
     // `apps/docs/content/docs/mcp-clients.mdx` and `packages/mcp/README.md`
     // quote this number. A change here is a change there.
-    expect(DIRECTORY_FLAGSHIP_SLUGS).toHaveLength(11);
+    expect(DIRECTORY_FLAGSHIP_SLUGS).toHaveLength(8);
   });
 });
 
@@ -230,10 +230,12 @@ describe('?tools=directory', () => {
 });
 
 /**
- * The two operations taken off BOTH listings on 2026-10-09 (owner decision).
- * Listing only: they stay served, callable by name, and listed in `full`.
+ * The operation taken off BOTH listings on 2026-10-09 (owner decision).
+ * Listing only: it stays served, callable by name, and listed in `full`.
+ * (`ip-geolocation.get` was delisted with it that day; on 2026-12-10 it left the
+ * catalog altogether, so it is no longer a listing-only exclusion.)
  */
-const DELISTED_SLUGS: readonly string[] = ['github-user.get', 'ip-geolocation.get'];
+const DELISTED_SLUGS: readonly string[] = ['github-user.get'];
 
 /** Proxy / bot-wall wording a listing must never carry, in prose or schema. */
 const PROXY_WORDING = /prox(y|ies|ied)|bot[ -]?wall|residential|datacenter|captcha/i;
@@ -269,7 +271,7 @@ async function callByName(name: string, search: string): Promise<boolean | undef
 }
 
 describe('the two listing sets, pinned', () => {
-  it('the ChatGPT directory listing is exactly these 11 operations', () => {
+  it('the ChatGPT directory listing is exactly these 8 operations', () => {
     expect([...DIRECTORY_FLAGSHIP_SLUGS]).toEqual([
       'fetch-markdown.post',
       'screenshot.post',
@@ -279,9 +281,6 @@ describe('the two listing sets, pinned', () => {
       'audio-transcribe.post',
       'audio-transcribe-result.get',
       'github-repo.get',
-      'npm-package.get',
-      'wikipedia-article.get',
-      'currency-convert.get',
     ]);
   });
 
@@ -294,14 +293,13 @@ describe('the two listing sets, pinned', () => {
       'image-ocr.post',
       'audio-transcribe.post',
       'audio-transcribe-result.get',
-      'text-analyze.post',
     ]);
     const known = new Set(OPERATIONS.map((op) => op.slug));
     expect(CLAUDE_LISTING_SLUGS.filter((slug) => !known.has(slug))).toEqual([]);
     expect(new Set(CLAUDE_LISTING_SLUGS).size).toBe(CLAUDE_LISTING_SLUGS.length);
   });
 
-  it('neither listing names github-user or ip-geolocation, and both stay in the catalog', () => {
+  it('neither listing names github-user, and it stays in the catalog', () => {
     const served = new Set(SERVED.map((spec) => spec.slug));
     for (const slug of DELISTED_SLUGS) {
       expect(served.has(slug), slug).toBe(true);
@@ -437,18 +435,17 @@ describe('what the listings do NOT change', () => {
       CALL_OP_TOOL_NAME,
       'web_search_post',
       'github_repo_get',
-      'wikipedia_article_get',
     ]);
   });
 
-  it('full still lists every operation, the delisted two included', async () => {
+  it('full still lists every operation, the delisted one included', async () => {
     const names = (await listTools('?tools=full')).map((tool) => tool.name);
     expect([...names].sort()).toEqual(OPERATIONS.map((op) => op.operationId).sort());
     for (const slug of DELISTED_SLUGS) expect(names, slug).toContain(nameOf(slug));
   });
 
   it.each(['', '?tools=full', '?tools=directory', '?tools=claude'])(
-    'github-user and ip-geolocation stay callable by name on "%s"',
+    'github-user stays callable by name on "%s"',
     async (search) => {
       for (const slug of DELISTED_SLUGS) {
         expect(await callByName(nameOf(slug), search), slug).not.toBe(true);
