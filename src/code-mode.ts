@@ -147,8 +147,12 @@ function toCodeModeTool(spec: UpapiToolSpec): Tool {
   // failure the program can catch.
   const validatingExecute = tool.execute;
   if (validatingExecute) {
+    // Called directly, not via `.call(tool, ...)`: @mastra/core 1.89 overloads `execute`
+    // (context optional, then required) and `.call` checks only the last overload, which
+    // rejects the possibly-undefined context (TS2345). A direct call resolves the overloads.
+    // `this` needs no binding: Tool assigns `execute` as an arrow function (1.68 and 1.89).
     tool.execute = async (inputData, context) => {
-      const result: unknown = await validatingExecute.call(tool, inputData, context);
+      const result: unknown = await validatingExecute(inputData, context);
       if (isInputValidationFailure(result)) {
         throw new Error(`INVALID_INPUT: ${result.message}`);
       }
