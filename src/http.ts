@@ -1,7 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createUpapiToolSpecs, type CreateToolsOptions } from './tools.js';
+import { createUpapiToolSpecs, type CreateToolsOptions, type ToolCallResult } from './tools.js';
 import {
   createFacadeEntries,
   toolForbidden,
@@ -98,6 +98,28 @@ export type McpHttpOptions = CreateToolsOptions & {
    * bodiless request.
    */
   onUnsupportedProtocolVersion?: ((requested: string, method: string | null) => void) | undefined;
+  /**
+   * Called for every `tools/call` the host's operation `caller` never sees, just
+   * before its answer goes back: a catalog search (`search_ops`), an account tool,
+   * and a call refused because the grant lacks the tier (SCOPE_MISSING). Without
+   * it those calls leave no trace, so a connection that searched the catalog and
+   * stopped reads exactly like one that never called anything (upAPI on ChatGPT,
+   * 2026-12-14: 11 connections reached the server, 3 ever ran an operation, and
+   * nothing could say what the other 8 did). Operations that reach `caller` are
+   * the host's to trace there, and unknown names go to `onUnknownTool`.
+   * Observability only, like the other hooks: anything it throws is swallowed.
+   */
+  onToolCallOutsideCaller?: ((call: ToolCallOutsideCaller) => void) | undefined;
+};
+
+/** A `tools/call` answered without the operation `caller` (see `onToolCallOutsideCaller`). */
+export type ToolCallOutsideCaller = {
+  /** The tool name as served: a fixed table name, never caller-invented. */
+  name: string;
+  /** `search` = catalog search, `account` = an account tool, `refused` = SCOPE_MISSING before any work. */
+  kind: 'search' | 'account' | 'refused';
+  isError: boolean;
+  mode: McpToolMode;
 };
 
 /**
@@ -218,6 +240,18 @@ function reportUnsupportedProtocolVersion(
   }
 }
 
+/** Runs the host's `onToolCallOutsideCaller` hook; a failing hook never changes the answer. */
+function reportToolCallOutsideCaller(
+  hook: McpHttpOptions['onToolCallOutsideCaller'],
+  call: ToolCallOutsideCaller,
+): void {
+  try {
+    hook?.(call);
+  } catch {
+    // Observability must not be able to fail a call.
+  }
+}
+
 /**
  * Serve one MCP request. Build the `caller` from the AUTHENTICATED identity of
  * this request and pass it in — that is the whole mechanism by which the hosted
@@ -299,16 +333,32 @@ export async function handleUpapiMcpRequest(
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
     const args = req.params.arguments ?? {};
+    const outsideCaller = (
+      kind: ToolCallOutsideCaller['kind'],
+      result: ToolCallResult,
+    ): ToolCallResult => {
+      reportToolCallOutsideCaller(options.onToolCallOutsideCaller, {
+        name,
+        kind,
+        isError: result.isError === true,
+        mode,
+      });
+      return result;
+    };
 
     if (name === SEARCH_OPS_TOOL_NAME) {
-      return canSearch ? search.call(args) : toolForbidden(SEARCH_FORBIDDEN_MESSAGE);
+      return canSearch
+        ? outsideCaller('search', await search.call(args))
+        : outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
     }
     if (name === CALL_OP_TOOL_NAME) {
-      return canExecute ? call.call(args) : toolForbidden(EXECUTE_FORBIDDEN_MESSAGE);
+      return canExecute
+        ? call.call(args)
+        : outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
     }
 
     const accountTool = accountByName.get(name);
-    if (accountTool) return accountTool.call(args);
+    if (accountTool) return outsideCaller('account', await accountTool.call(args));
 
     const spec = byName.get(name);
     // A tool the caller cannot see is reported as a failed CALL, not a protocol
@@ -321,7 +371,7 @@ export async function handleUpapiMcpRequest(
     // A REAL tool withheld for lack of authorization says so, unlike an absent
     // one: this caller holds the token, so naming the reason costs no secret and
     // is the difference between "fix your grant" and "upAPI is broken".
-    if (!canExecute) return toolForbidden(EXECUTE_FORBIDDEN_MESSAGE);
+    if (!canExecute) return outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
     return spec.call(args);
   });
 

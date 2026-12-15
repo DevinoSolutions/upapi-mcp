@@ -320,7 +320,6 @@ export const OPERATION_ANNOTATIONS: Readonly<Record<OperationSlug, McpToolAnnota
   // Search engine reads (D40, public since #673): each call is one SERP fetch over
   // the worker's own egress and changes nothing anywhere.
   'bing-serp.get': THIRD_PARTY_READ,
-  'captcha-solve.post': THIRD_PARTY_READ,
   // The three Chatous reads answer questions about the CALLER'S OWN account, from
   // that account's `connect.sid` cookie: is the session still accepted, what does
   // the account's own profile and conversation list look like, and what has
