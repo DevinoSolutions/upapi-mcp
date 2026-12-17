@@ -110,6 +110,23 @@ export type McpHttpOptions = CreateToolsOptions & {
    * Observability only, like the other hooks: anything it throws is swallowed.
    */
   onToolCallOutsideCaller?: ((call: ToolCallOutsideCaller) => void) | undefined;
+  /**
+   * Called when a `tools/list` is answered, just before the list goes back, with
+   * how many tools it advertised. It is the one step between "the connection
+   * reached the server" and "it called a tool" that left no trace: on 2026-12-17,
+   * 37 of the 50 ChatGPT connections that reached upAPI had never called a tool,
+   * and only 3 of them were ever refused for their protocol version, so nothing
+   * could say whether the other 34 saw the tools and chose none, or never got a
+   * list. Observability only, like the other hooks: anything it throws is swallowed.
+   */
+  onToolsListed?: ((listed: ToolsListed) => void) | undefined;
+};
+
+/** A `tools/list` answer (see `onToolsListed`). */
+export type ToolsListed = {
+  /** How many tools the list advertised. */
+  count: number;
+  mode: McpToolMode;
 };
 
 /** A `tools/call` answered without the operation `caller` (see `onToolCallOutsideCaller`). */
@@ -252,6 +269,15 @@ function reportToolCallOutsideCaller(
   }
 }
 
+/** Runs the host's `onToolsListed` hook; a failing hook never changes the answer. */
+function reportToolsListed(hook: McpHttpOptions['onToolsListed'], listed: ToolsListed): void {
+  try {
+    hook?.(listed);
+  } catch {
+    // Observability must not be able to fail a call.
+  }
+}
+
 /**
  * Serve one MCP request. Build the `caller` from the AUTHENTICATED identity of
  * this request and pass it in — that is the whole mechanism by which the hosted
@@ -314,21 +340,24 @@ export async function handleUpapiMcpRequest(
     },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: listed.map((spec) => ({
-      name: spec.name,
-      title: spec.title,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      // The four behavioural hints go on the wire so a client deciding whether
-      // it may run a tool unattended reads upAPI's own declaration
-      // (OPERATION_ANNOTATIONS in ./tools.ts) instead of inferring one from the
-      // tool's name. Copied rather than passed by reference because one
-      // annotations object is shared by every operation in its class, and a
-      // handler downstream that mutated it would relabel all of them.
-      annotations: { ...spec.annotations },
-    })),
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, () => {
+    reportToolsListed(options.onToolsListed, { count: listed.length, mode });
+    return {
+      tools: listed.map((spec) => ({
+        name: spec.name,
+        title: spec.title,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        // The four behavioural hints go on the wire so a client deciding whether
+        // it may run a tool unattended reads upAPI's own declaration
+        // (OPERATION_ANNOTATIONS in ./tools.ts) instead of inferring one from the
+        // tool's name. Copied rather than passed by reference because one
+        // annotations object is shared by every operation in its class, and a
+        // handler downstream that mutated it would relabel all of them.
+        annotations: { ...spec.annotations },
+      })),
+    };
+  });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
