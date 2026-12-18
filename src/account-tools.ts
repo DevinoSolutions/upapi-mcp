@@ -600,7 +600,7 @@ export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
     'Test a proxy',
     'Check that a proxy URL works.',
     obj({ proxyUrl: s('Proxy URL') }, ['proxyUrl']),
-    ['route:POST /api/user-apis/proxy-config/test', 'action:testProxyHealth', 'action:testDemoApi'],
+    ['route:POST /api/user-apis/proxy-config/test', 'action:testProxyHealth'],
     true,
   ),
   // hosted functions
