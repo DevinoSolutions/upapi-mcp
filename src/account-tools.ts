@@ -265,7 +265,7 @@ export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
     'export_data',
     'account',
     'Export my data',
-    'Profile, workspace, members, keys (prefixes only), BYO APIs, hosted functions, products and 90 days of call logs as JSON. Large exports return a download link.',
+    'Profile, workspace, members, keys (prefixes only), BYO APIs, hosted functions, products and 30 days of call logs (all we keep) as JSON. Large exports return a download link.',
     obj(),
     [],
   ),
