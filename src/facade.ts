@@ -241,19 +241,31 @@ type SearchMatch = {
  * every term must hit something — an agent asking for "github issues" should not
  * be handed every operation that merely says "github".
  */
-function scoreOperation(spec: UpapiToolSpec, terms: string[]): number {
+function scoreOperation(
+  spec: UpapiToolSpec,
+  terms: string[],
+  byParameter: ReadonlySet<string>,
+): number {
   if (terms.length === 0) return 1;
-  const perTerm = termScores(spec, terms);
+  const perTerm = termScores(spec, terms, byParameter);
   return perTerm.includes(0) ? 0 : perTerm.reduce((sum, value) => sum + value, 0);
 }
 
-/** Each term's best score against one operation; 0 where the term hits nothing. */
-function termScores(spec: UpapiToolSpec, terms: string[]): number[] {
+/**
+ * Each term's best score against one operation; 0 where the term hits nothing. A term in
+ * `byParameter` may also hit the operation's parameter names and descriptions.
+ */
+function termScores(
+  spec: UpapiToolSpec,
+  terms: string[],
+  byParameter: ReadonlySet<string> = new Set(),
+): number[] {
   const slug = spec.slug.toLowerCase();
   const title = spec.title.toLowerCase();
   const summary = spec.summary.toLowerCase();
   const category = spec.category.toLowerCase();
   const tags = spec.tags.map((tag) => tag.toLowerCase());
+  const parameters = byParameter.size > 0 ? parameterText(spec.inputSchema) : '';
 
   return terms.map((term) => {
     let best = 0;
@@ -263,8 +275,51 @@ function termScores(spec: UpapiToolSpec, terms: string[]): number[] {
     if (tags.some((tag) => tag.includes(term))) best = Math.max(best, 20);
     if (category.includes(term)) best = Math.max(best, 15);
     if (summary.includes(term)) best = Math.max(best, 10);
+    if (byParameter.has(term) && parameters.includes(term)) best = Math.max(best, PARAMETER_SCORE);
     return best;
   });
+}
+
+/** The weight of a term found only in a parameter's name or description: the lowest. */
+const PARAMETER_SCORE = 5;
+
+/**
+ * The operation's parameter names and descriptions, lowercased, for search only.
+ *
+ * WHY (2026-12-19, issue #431): the nightly copilot eval asked "What is the current price of
+ * Bitcoin in USD?" and the model searched "price of bitcoin in USD" and "bitcoin" in Finance.
+ * Both came back empty, so it told the user upAPI has no crypto price operation. It does:
+ * `crypto-price.get`, whose summary says "crypto prices" but names no coin. The words people
+ * actually type ("bitcoin", "usd") live in its PARAMETER descriptions ("CoinGecko coin ids
+ * (e.g. bitcoin,ethereum,solana)", "quote currencies (e.g. usd,eur,btc)"). They score lowest
+ * of all fields (5, below the summary's 10), so a parameter example never outranks an
+ * operation that is actually about the word.
+ */
+function parameterText(schema: Record<string, unknown>): string {
+  const properties = schema['properties'];
+  if (typeof properties !== 'object' || properties === null) return '';
+  const parts: string[] = [];
+  for (const [name, raw] of Object.entries(properties as Record<string, unknown>)) {
+    parts.push(name);
+    const description = (raw as Record<string, unknown> | null)?.['description'];
+    if (typeof description === 'string') parts.push(description);
+  }
+  return parts.join(' ').toLowerCase();
+}
+
+/**
+ * The terms that may be looked up in parameter text: those that hit NO operation's own words
+ * (slug, title, tags, category, summary) anywhere in the catalog. A word with a real home,
+ * "github" or "markdown", is answered by that home alone, so a parameter that merely mentions
+ * it ("Markdown body of the comment") cannot add an operation to its results. Only a word the
+ * catalog never uses for itself, "bitcoin" or "usd", falls through to the parameter examples.
+ */
+function parameterTerms(specs: readonly UpapiToolSpec[], terms: string[]): Set<string> {
+  const unhomed = new Set<string>();
+  for (const term of new Set(terms)) {
+    if (!specs.some((spec) => (termScores(spec, [term])[0] ?? 0) > 0)) unhomed.add(term);
+  }
+  return unhomed;
 }
 
 /**
@@ -340,6 +395,7 @@ const FALLBACK_IGNORED_TERMS = new Set([
 function closestSpecs(
   specs: readonly UpapiToolSpec[],
   terms: string[],
+  catalog: readonly UpapiToolSpec[],
 ): Array<{ spec: UpapiToolSpec; matched: number; score: number }> {
   // Deduplicated, so "a web page ... the page" cannot count one word twice.
   const meaningful = [
@@ -347,9 +403,10 @@ function closestSpecs(
   ];
   if (meaningful.length === 0) return [];
   const needed = Math.ceil(meaningful.length / 2);
+  const byParameter = parameterTerms(catalog, meaningful);
   const ranked: Array<{ spec: UpapiToolSpec; matched: number; score: number }> = [];
   for (const spec of specs) {
-    const perTerm = termScores(spec, meaningful);
+    const perTerm = termScores(spec, meaningful, byParameter);
     const matched = perTerm.filter((value) => value > 0).length;
     if (matched >= needed) {
       ranked.push({ spec, matched, score: perTerm.reduce((sum, value) => sum + value, 0) });
@@ -360,10 +417,40 @@ function closestSpecs(
   );
 }
 
+type SearchResult = {
+  total: number;
+  matches: SearchMatch[];
+  matchedEveryTerm: boolean;
+  /**
+   * Set when a category was asked for, nothing in it matched the query, and the answer
+   * comes from every category instead. See `searchSpecs`.
+   */
+  widenedFromCategory?: string;
+};
+
 function searchSpecs(
   specs: readonly UpapiToolSpec[],
   args: { query: string; category?: string; limit: number },
-): { total: number; matches: SearchMatch[]; matchedEveryTerm: boolean } {
+): SearchResult {
+  const inAsked = searchWithin(specs, args);
+  // A category is the agent's GUESS at where an operation lives, and the catalog has
+  // neighbours an agent cannot tell apart from their names ("Tools" vs "Utility"). On
+  // 2026-12-18 the nightly copilot eval looked for a page-to-markdown operation under
+  // "Utility", found only the email operations there, and told the user upAPI cannot
+  // fetch a page as markdown; `fetch-markdown.post` is under "Tools" (issue #431). So a
+  // category search for real words that finds NOTHING searches every category, and says
+  // so. An empty query in a category is a browse, and is answered as asked.
+  if (inAsked.total > 0 || args.category === undefined || args.query.trim() === '') {
+    return inAsked;
+  }
+  const everywhere = searchWithin(specs, { query: args.query, limit: args.limit });
+  return everywhere.total > 0 ? { ...everywhere, widenedFromCategory: args.category } : inAsked;
+}
+
+function searchWithin(
+  specs: readonly UpapiToolSpec[],
+  args: { query: string; category?: string; limit: number },
+): SearchResult {
   const terms = args.query
     .toLowerCase()
     .split(/[^a-z0-9]+/i)
@@ -384,9 +471,10 @@ function searchSpecs(
     ? specs.filter((spec) => spec.category.toLowerCase() === wantedCategory)
     : specs;
 
+  const byParameter = parameterTerms(specs, terms);
   const scored: Array<{ spec: UpapiToolSpec; score: number; exact: boolean }> = [];
   for (const spec of inCategory) {
-    const score = scoreOperation(spec, terms);
+    const score = scoreOperation(spec, terms, byParameter);
     if (score > 0) scored.push({ spec, score, exact: spec.slug.toLowerCase() === exactSlug });
   }
   // Ties break on slug so the same query always returns the same order — an
@@ -401,7 +489,7 @@ function searchSpecs(
   const matchedEveryTerm = scored.length > 0 || terms.length === 0;
   const ranked: ReadonlyArray<{ spec: UpapiToolSpec }> = matchedEveryTerm
     ? scored
-    : closestSpecs(inCategory, terms);
+    : closestSpecs(inCategory, terms, specs);
 
   return {
     total: ranked.length,
@@ -418,14 +506,21 @@ function searchSpecs(
 }
 
 /** What the agent should do next, given how the search went. */
-function searchNextStep(returned: number, matchedEveryTerm: boolean): string {
+function searchNextStep(
+  returned: number,
+  matchedEveryTerm: boolean,
+  widenedFromCategory?: string,
+): string {
   if (returned === 0) {
     return 'No operation matched. Try fewer or broader words, or an empty query to browse everything.';
   }
   const run = `Run one with ${CALL_OP_TOOL_NAME}: { "slug": "<slug>", "input": { … } }`;
+  const widened = widenedFromCategory
+    ? `Nothing in the "${widenedFromCategory}" category matched, so these come from every category. `
+    : '';
   return matchedEveryTerm
-    ? run
-    : `No operation matched every word, so these are the closest matches, most words first. Check a description fits before you call it. ${run}`;
+    ? `${widened}${run}`
+    : `${widened}No operation matched every word, so these are the closest matches, most words first. Check a description fits before you call it. ${run}`;
 }
 
 function readSearchArgs(input: unknown): { query: string; category?: string; limit: number } {
@@ -466,14 +561,15 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
     tier: 'read',
     call: async (input: unknown): Promise<ToolCallResult> => {
       const args = readSearchArgs(input);
-      const { total, matches, matchedEveryTerm } = searchSpecs(specs, args);
+      const { total, matches, matchedEveryTerm, widenedFromCategory } = searchSpecs(specs, args);
       const payload = {
         matches,
         returned: matches.length,
         total,
         matchedEveryTerm,
+        ...(widenedFromCategory ? { widenedFromCategory } : {}),
         categories,
-        next: searchNextStep(matches.length, matchedEveryTerm),
+        next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory),
       };
       return { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] };
     },

@@ -121,7 +121,9 @@ describe('search_ops discovers exactly what this connection may run', () => {
       total: number;
       returned: number;
       matchedEveryTerm: boolean;
+      widenedFromCategory?: string;
       categories: string[];
+      next: string;
     };
   }
 
@@ -208,6 +210,41 @@ describe('search_ops discovers exactly what this connection may run', () => {
 
     const third = await search({ query: 'github zzzzznope qqqqqnope', limit: 50 });
     expect(third.total).toBe(0);
+  });
+
+  // Issue #431 (2026-12-18): the nightly copilot eval searched "price of bitcoin in USD" and
+  // "bitcoin" in Finance, got nothing, and told the user upAPI has no crypto price operation.
+  it('finds an operation by a word only its parameter examples use', async () => {
+    const sentence = await search({ query: 'price of bitcoin in USD' });
+    expect(sentence.matches[0]?.slug).toBe('crypto-price.get');
+    const inCategory = await search({ query: 'bitcoin', category: 'Finance' });
+    expect(inCategory.matches.map((m) => m.slug)).toEqual(['crypto-price.get']);
+  });
+
+  it('never lets a parameter mention widen a word the catalog already uses for itself', async () => {
+    // "markdown" has real homes (fetch-markdown, pdf-extract-text); a comment body
+    // described as Markdown is not one of them.
+    const markdown = await search({ query: 'markdown', limit: 50 });
+    expect(markdown.matches.map((m) => m.slug)).toContain('fetch-markdown.post');
+    expect(markdown.matches.map((m) => m.slug)).not.toContain('github-issue-comment.post');
+  });
+
+  // Issue #431 (2026-12-18): the eval looked for page-to-markdown under "Utility", saw only
+  // the email operations, and said upAPI cannot do it; fetch-markdown.post is under "Tools".
+  it('searches every category when the guessed one has nothing for the words, and says so', async () => {
+    const widened = await search({ query: 'fetch page as markdown', category: 'Utility' });
+    expect(widened.widenedFromCategory).toBe('Utility');
+    expect(widened.matches[0]?.slug).toBe('fetch-markdown.post');
+    expect(widened.next).toContain('"Utility"');
+
+    // An empty query in a category is a browse, answered as asked.
+    const browse = await search({ query: '', category: 'Utility', limit: 50 });
+    expect(browse.widenedFromCategory).toBeUndefined();
+    expect(browse.matches.every((m) => m.category === 'Utility')).toBe(true);
+
+    // A category that has a match is never widened.
+    const kept = await search({ query: 'bitcoin', category: 'Finance' });
+    expect(kept.widenedFromCategory).toBeUndefined();
   });
 
   it('does not let a verb suffix every slug carries count as a match', async () => {
