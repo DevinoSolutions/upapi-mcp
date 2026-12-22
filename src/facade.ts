@@ -402,20 +402,181 @@ function closestSpecs(
     ...new Set(terms.filter((term) => term.length >= 3 && !FALLBACK_IGNORED_TERMS.has(term))),
   ];
   if (meaningful.length === 0) return [];
+
+  // Each word is looked up as typed, in the singular, and as the catalog words it stands
+  // for. A word none of those finds anywhere may also hit a parameter example.
+  const variants = meaningful.map((term) => fallbackVariants(term));
+  const byParameter = new Set(
+    meaningful.filter(
+      (_, index) => parameterTerms(catalog, variants[index]!).size === variants[index]!.length,
+    ),
+  );
+  const scoreTerm = (spec: UpapiToolSpec, index: number): number => {
+    const term = meaningful[index]!;
+    let best = 0;
+    for (const variant of variants[index]!) {
+      const implied = (INTENT_WORDS[term] ?? INTENT_WORDS[singular(term)] ?? []).includes(variant);
+      const own = !implied;
+      const score =
+        termScores(
+          spec,
+          [variant],
+          own && byParameter.has(term) ? new Set([variant]) : undefined,
+        )[0] ?? 0;
+      // A catalog word the query only IMPLIED ranks below one the query actually used, and
+      // a stem counts as a mention, never a name: "stars" must not rank the operation
+      // that STARS a repository above the one that reports its stars.
+      const cap = implied ? ALIAS_SCORE_CAP : variant === term ? Infinity : STEM_SCORE_CAP;
+      best = Math.max(best, Math.min(score, cap));
+    }
+    return best;
+  };
+
+  // How much a word tells us. Only a word some operation is NAMED by (slug, title, tag or
+  // category) is weighed by how few it names: "ocr" names 3 operations of 110 and outweighs
+  // "user", which names 40. A word found only in prose or in a parameter example ("latest",
+  // "software") gets a small fixed weight, because being rare in prose is an accident of
+  // wording: weighed like a name, "topic" ranked a GitHub operation first for "reddit posts
+  // about a topic".
+  const weights = meaningful.map((_, index) => {
+    let named = 0;
+    let mentioned = 0;
+    for (const spec of catalog) {
+      const termScore = scoreTerm(spec, index);
+      if (termScore >= NAMED_SCORE) named += 1;
+      else if (termScore > 0) mentioned += 1;
+    }
+    if (named > 0) return Math.log(1 + catalog.length / named);
+    return mentioned > 0 ? MENTION_WEIGHT : 0;
+  });
+
+  // A platform is a first slug word at least three operations share ("instagram",
+  // "github", "google"). When the query names one, its operations get a fixed bonus:
+  // enough that a rare verb ("follow", "login") does not put another platform's operation
+  // first, not so much that a capability the query also named ("email a screenshot",
+  // "audio transcript of a tiktok video") is pushed out by it.
+  const families = new Map<string, number>();
+  for (const spec of catalog) {
+    const family = spec.slug.split('-')[0]!;
+    families.set(family, (families.get(family) ?? 0) + 1);
+  }
+  const named = new Set(meaningful.filter((term) => (families.get(term) ?? 0) >= PLATFORM_MIN_OPS));
+
+  // Unchanged rule: an operation must match at least half the meaningful words, counting
+  // the ones that match nothing anywhere, so one shared word cannot surface the catalog.
   const needed = Math.ceil(meaningful.length / 2);
-  const byParameter = parameterTerms(catalog, meaningful);
   const ranked: Array<{ spec: UpapiToolSpec; matched: number; score: number }> = [];
   for (const spec of specs) {
-    const perTerm = termScores(spec, meaningful, byParameter);
-    const matched = perTerm.filter((value) => value > 0).length;
-    if (matched >= needed) {
-      ranked.push({ spec, matched, score: perTerm.reduce((sum, value) => sum + value, 0) });
-    }
+    let matched = 0;
+    let score = 0;
+    meaningful.forEach((_, index) => {
+      const termScore = scoreTerm(spec, index);
+      if (termScore === 0) return;
+      matched += 1;
+      score += termScore * weights[index]!;
+    });
+    if (matched < needed) continue;
+    if (named.has(spec.slug.split('-')[0]!)) score += PLATFORM_BONUS;
+    ranked.push({ spec, matched, score });
   }
   return ranked.sort(
-    (a, b) => b.matched - a.matched || b.score - a.score || a.spec.slug.localeCompare(b.spec.slug),
+    (a, b) =>
+      b.score - a.score ||
+      b.matched - a.matched ||
+      // On a tie the base operation leads its variants: `audio-transcribe` before
+      // `audio-transcribe-result`, which only reads what the first one started.
+      a.spec.slug.length - b.spec.slug.length ||
+      a.spec.slug.localeCompare(b.spec.slug),
   );
 }
+
+/** How many operations must share a first slug word for it to count as a platform. */
+const PLATFORM_MIN_OPS = 3;
+/** Added to the score of an operation on the platform the query named: one and a half slug hits. */
+const PLATFORM_BONUS = 60;
+/** The lowest score of a word found in a slug, title, tag or category (see `termScores`). */
+const NAMED_SCORE = 15;
+/** The weight of a word found only in summaries or parameter examples. */
+const MENTION_WEIGHT = 0.3;
+/** The most a singularised word can score: a mention in a summary. */
+const STEM_SCORE_CAP = 10;
+/** The most an implied catalog word can score: a tag hit. */
+const ALIAS_SCORE_CAP = 20;
+
+function singular(term: string): string {
+  if (term.length > 4 && term.endsWith('ies')) return `${term.slice(0, -3)}y`;
+  if (term.length > 3 && term.endsWith('s') && !term.endsWith('ss')) return term.slice(0, -1);
+  return term;
+}
+
+function fallbackVariants(term: string): string[] {
+  // "posts" must not become "post": every write operation's slug ends in it.
+  const stem = singular(term);
+  const base = FALLBACK_IGNORED_TERMS.has(stem) ? term : stem;
+  return [...new Set([term, base, ...(INTENT_WORDS[term] ?? INTENT_WORDS[stem] ?? [])])];
+}
+
+/**
+ * Everyday words, mapped to the word the catalog uses for the same thing.
+ *
+ * WHY (2026-12-22). In the 90 days before, 84 people connected upAPI to ChatGPT or Claude
+ * and 16 of them ever ran an operation. An assistant searches in the user's words, and the
+ * catalog is written in its own: "find restaurants near me with reviews" returned nothing
+ * while `google-maps-search` and `google-maps-reviews` were both listed, and "take a
+ * picture of a webpage" returned an Instagram operation. Only words measured to miss are
+ * here; each maps to a word some operation's slug, title or tags already carry, and
+ * `facade.test.ts` fails when one stops naming anything.
+ *
+ * Fallback only: a query whose own words all match is answered by those words alone.
+ */
+const INTENT_WORDS: Readonly<Record<string, readonly string[]>> = {
+  // Places
+  restaurant: ['maps'],
+  cafe: ['maps'],
+  coffee: ['maps'],
+  shop: ['maps'],
+  hotel: ['maps'],
+  nearby: ['maps'],
+  near: ['maps'],
+  directions: ['maps'],
+  // People and accounts
+  follower: ['profile'],
+  following: ['profile'],
+  bio: ['profile'],
+  // Pages
+  picture: ['screenshot'],
+  snapshot: ['screenshot'],
+  webpage: ['markdown', 'screenshot'],
+  website: ['markdown', 'screenshot'],
+  site: ['markdown'],
+  article: ['markdown'],
+  blog: ['markdown'],
+  scrape: ['markdown'],
+  crawl: ['markdown', 'sitemap'],
+  // Audio and images
+  transcript: ['transcribe'],
+  caption: ['transcribe'],
+  podcast: ['transcribe'],
+  summarize: ['transcribe', 'markdown'],
+  handwriting: ['ocr'],
+  scan: ['ocr'],
+  // Search
+  keyword: ['serp'],
+  ranking: ['serp'],
+  rank: ['serp'],
+  // Work
+  gig: ['freelance'],
+  career: ['jobs'],
+  vacancy: ['jobs'],
+  // Email
+  disposable: ['email'],
+  inbox: ['email'],
+};
+
+/** Exported for the test that keeps every mapped word pointing at something real. */
+export const INTENT_WORD_TARGETS: readonly string[] = [
+  ...new Set(Object.values(INTENT_WORDS).flat()),
+];
 
 type SearchResult = {
   total: number;
@@ -533,6 +694,25 @@ function readSearchArgs(input: unknown): { query: string; category?: string; lim
 }
 
 /**
+ * What the catalog is for, in the words a person asks with. Each entry is shown only while
+ * its operation is served, so the sentence cannot outlive the catalog it describes.
+ */
+export const SEARCH_HIGHLIGHTS: ReadonlyArray<readonly [slug: string, label: string]> = [
+  ['web-search.post', 'web and Google search'],
+  ['fetch-markdown.post', 'any web page as Markdown'],
+  ['screenshot.post', 'screenshots'],
+  ['image-ocr.post', 'text from images and PDFs'],
+  ['audio-transcribe.post', 'audio and video transcription'],
+  ['google-maps-search.post', 'Google Maps places and reviews'],
+  ['instagram-get-user-profile.post', 'Instagram profiles and posts'],
+  ['tiktok-get-user-profile.post', 'TikTok profiles and videos'],
+  ['reddit-search-posts.get', 'Reddit posts'],
+  ['linkedin-jobs-search.get', 'job listings'],
+  ['github-repo.get', 'GitHub repositories and issues'],
+  ['crypto-price.get', 'crypto prices'],
+];
+
+/**
  * The two meta-tools, bound to the tool specs this transport decided to serve.
  *
  * `specs` is already filtered (directory exclusions, then any host filter), so
@@ -547,14 +727,21 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
   const bySlug = new Map(specs.map((spec) => [spec.slug, spec]));
   const categories = [...new Set(specs.map((spec) => spec.category))].sort();
 
+  // Only what this connection serves is advertised: an assistant that reads "weather" here
+  // and finds no weather operation stops trusting the list (the old sentence promised
+  // weather and package lookups for twelve days after both left the catalog, and never
+  // mentioned social media, 67 of 110 operations).
+  const highlights = SEARCH_HIGHLIGHTS.filter(([slug]) => bySlug.has(slug))
+    .map(([, label]) => label)
+    .join(', ');
+
   const search: McpToolEntry = {
     name: SEARCH_OPS_TOOL_NAME,
     title: 'Search upAPI operations',
     description:
       `Find upAPI operations to call. upAPI is an API marketplace: ${specs.length} operations across ` +
-      `${categories.length} categories (${categories.join(', ')}) — web search, SERP, dev-tool and ` +
-      'package lookups, geo/finance/weather data, page and sitemap parsing. Returns each match with ' +
-      'its slug, what it does, its parameters, and what one call costs in quota units. Run one with ' +
+      `${categories.length} categories (${categories.join(', ')}) — ${highlights}. Ask in plain words. ` +
+      'Returns each match with its slug, what it does, its parameters, and what one call costs in quota units. Run one with ' +
       `\`${CALL_OP_TOOL_NAME}\`.`,
     inputSchema: SEARCH_INPUT_SCHEMA,
     annotations: SEARCH_ANNOTATIONS,

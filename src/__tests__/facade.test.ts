@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OPERATIONS } from '@upapi/sdk';
 import { createUpapiToolSpecs, type Caller } from '../tools.js';
-import { ALWAYS_ON_SLUGS, CALL_OP_TOOL_NAME, SEARCH_OPS_TOOL_NAME } from '../facade.js';
+import {
+  ALWAYS_ON_SLUGS,
+  CALL_OP_TOOL_NAME,
+  INTENT_WORD_TARGETS,
+  SEARCH_HIGHLIGHTS,
+  SEARCH_OPS_TOOL_NAME,
+} from '../facade.js';
 import { handleUpapiMcpRequest, resolveToolMode } from '../http.js';
 
 /**
@@ -195,6 +201,91 @@ describe('search_ops discovers exactly what this connection may run', () => {
     expect(payload.matchedEveryTerm).toBe(false);
     expect(payload.matches[0]?.slug).toBe('github-repo.get');
     expect(payload.next).toContain('closest matches');
+  });
+
+  // 2026-12-22: in 90 days 84 people connected upAPI to ChatGPT or Claude and 16 ever ran an
+  // operation. An assistant searches in the user's words; these are requests that returned
+  // nothing, or the wrong operation first, while the right one was listed. Each must put
+  // its operation in the first three results.
+  it.each([
+    ['find restaurants near me with reviews', 'google-maps-reviews.get'],
+    ['coffee shops in Toronto', 'google-maps-search.post'],
+    ['take a picture of a webpage', 'screenshot.post'],
+    ['summarize a youtube video', 'audio-transcribe.post'],
+    ['transcribe podcast', 'audio-transcribe.post'],
+    ['scrape a website', 'fetch-markdown.post'],
+    ['read this article', 'fetch-markdown.post'],
+    ['read text from an image', 'image-ocr.post'],
+    ['keyword ranking', 'google-serp.get'],
+    ['linkedin jobs for software engineer', 'linkedin-jobs-search.get'],
+    ['reddit posts about a topic', 'reddit-search-posts.get'],
+    ['temporary email address', 'email-generate-address.post'],
+    ['sitemap of a site', 'sitemap-parse.get'],
+  ])('answers "%s" with %s in the first three', async (query, slug) => {
+    const found = await search({ query, limit: 3 });
+    expect(found.matches.map((m) => m.slug)).toContain(slug);
+  });
+
+  it('keeps the platform a query names ahead of a rarer verb from another platform', async () => {
+    for (const query of ['follow a user on instagram', 'login to instagram']) {
+      const found = await search({ query, limit: 3 });
+      expect(found.matches[0]?.slug, query).toContain('instagram');
+    }
+  });
+
+  it('does not read "store" or "location" as a request for a map', async () => {
+    const store = await search({ query: 'app store reviews', limit: 3 });
+    expect(store.matches[0]?.slug).not.toBe('google-maps-place.get');
+    const ip = await search({ query: 'ip location lookup', limit: 3 });
+    expect(ip.matches.map((m) => m.slug)).not.toContain('google-maps-place.get');
+  });
+
+  it.each([
+    ['get audio transcript of a tiktok video', 'audio-transcribe.post'],
+    ['email a screenshot', 'screenshot.post'],
+  ])('keeps the capability in "%s" although it also names a platform', async (query, slug) => {
+    const found = await search({ query, limit: 3 });
+    expect(found.matches.map((m) => m.slug)).toContain(slug);
+  });
+
+  it('starts a job before it reads its result: the base operation leads on a tie', async () => {
+    const found = await search({ query: 'transcribe podcast', limit: 3 });
+    expect(found.matches[0]?.slug).toBe('audio-transcribe.post');
+  });
+
+  it('does not read "posts" as the POST verb every write operation ends in', async () => {
+    const found = await search({ query: 'x posts by elon', limit: 50 });
+    expect(found.total).toBeLessThan(OPERATIONS.length / 4);
+  });
+
+  it('still answers nothing for something the catalog does not do', async () => {
+    expect((await search({ query: 'weather tomorrow' })).total).toBe(0);
+  });
+
+  it('maps everyday words only to words some operation is named by', async () => {
+    for (const target of INTENT_WORD_TARGETS) {
+      const found = await search({ query: target, limit: 1 });
+      expect(found.matchedEveryTerm, target).toBe(true);
+      expect(found.total, target).toBeGreaterThan(0);
+    }
+  });
+
+  it('describes itself by what is served, and by nothing that is not', async () => {
+    const description = (list: Awaited<ReturnType<typeof listTools>>) =>
+      (list.tools.find((t) => t.name === SEARCH_OPS_TOOL_NAME) as { description?: string })
+        .description ?? '';
+    const all = description(await listTools());
+    for (const [slug, label] of SEARCH_HIGHLIGHTS) {
+      expect(
+        OPERATIONS.some((op) => op.slug === slug),
+        slug,
+      ).toBe(true);
+      expect(all).toContain(label);
+    }
+    expect(all).not.toMatch(/weather|package lookups/);
+    const one = description(await listTools('', { filter: (op) => op.slug === 'github-repo.get' }));
+    expect(one).toContain('GitHub repositories and issues');
+    expect(one).not.toContain('Google Maps');
   });
 
   it('keeps a fallback match to operations sharing at least half the meaningful words', async () => {
