@@ -723,7 +723,7 @@ function readSearchArgs(input: unknown): { query: string; category?: string; lim
  * its operation is served, so the sentence cannot outlive the catalog it describes.
  */
 export const SEARCH_HIGHLIGHTS: ReadonlyArray<readonly [slug: string, label: string]> = [
-  ['web-search.post', 'web and Google search'],
+  ['web-search.post', 'web search'],
   ['fetch-markdown.post', 'any web page as Markdown'],
   ['screenshot.post', 'screenshots'],
   ['image-ocr.post', 'text from images and PDFs'],
