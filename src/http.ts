@@ -10,6 +10,7 @@ import {
   EXECUTE_FORBIDDEN_MESSAGE,
   SEARCH_FORBIDDEN_MESSAGE,
   SEARCH_OPS_TOOL_NAME,
+  type SearchOutcome,
 } from './facade.js';
 import { parseToolMode, selectListedTools, type McpToolMode } from './table.js';
 import { createAccountToolEntries, type AccountCaller } from './account-tools.js';
@@ -137,6 +138,12 @@ export type ToolCallOutsideCaller = {
   kind: 'search' | 'account' | 'refused';
   isError: boolean;
   mode: McpToolMode;
+  /**
+   * What a catalog search found, as counts only (never the query). Present for
+   * `kind: 'search'`: without it an empty search and a full one are the same
+   * event, and nobody can see what people look for and do not find.
+   */
+  search?: SearchOutcome;
 };
 
 /**
@@ -180,6 +187,7 @@ export {
   EXECUTE_FORBIDDEN_MESSAGE,
   SEARCH_FORBIDDEN_MESSAGE,
   type McpToolEntry,
+  type SearchOutcome,
 } from './facade.js';
 
 export {
@@ -311,7 +319,7 @@ export async function handleUpapiMcpRequest(
   const canExecute = options.canExecute ?? true;
   const canSearch = options.canSearch ?? true;
   const mode = options.mode ?? resolveToolMode(request);
-  const { search, call } = createFacadeEntries(specs);
+  const { searchWithOutcome, call } = createFacadeEntries(specs);
 
   // What tools/list ADVERTISES. Dispatch below is deliberately wider — see
   // `selectListedTools`, which owns this decision for both transports.
@@ -365,20 +373,22 @@ export async function handleUpapiMcpRequest(
     const outsideCaller = (
       kind: ToolCallOutsideCaller['kind'],
       result: ToolCallResult,
+      searchOutcome?: SearchOutcome,
     ): ToolCallResult => {
       reportToolCallOutsideCaller(options.onToolCallOutsideCaller, {
         name,
         kind,
         isError: result.isError === true,
         mode,
+        ...(searchOutcome ? { search: searchOutcome } : {}),
       });
       return result;
     };
 
     if (name === SEARCH_OPS_TOOL_NAME) {
-      return canSearch
-        ? outsideCaller('search', await search.call(args))
-        : outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
+      if (!canSearch) return outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
+      const { result, outcome } = searchWithOutcome(args);
+      return outsideCaller('search', result, outcome);
     }
     if (name === CALL_OP_TOOL_NAME) {
       return canExecute

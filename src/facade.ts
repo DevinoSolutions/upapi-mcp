@@ -578,6 +578,34 @@ export const INTENT_WORD_TARGETS: readonly string[] = [
   ...new Set(Object.values(INTENT_WORDS).flat()),
 ];
 
+/**
+ * What one catalog search returned, as counts only. It carries no query text: the
+ * host reports it to analytics, and what a person asked for does not belong there.
+ */
+export type SearchOutcome = {
+  /** Matches in the answer (at most the asked-for limit). */
+  returned: number;
+  /** Matches before the limit. 0 = the search came back empty. */
+  total: number;
+  /** False when nothing matched every word and the answer is the closest matches. */
+  matchedEveryTerm: boolean;
+  /**
+   * Words the search could score. Only a-z and 0-9 count, so a query in another script
+   * ("天气") has 0 and is answered like a browse: read it together with `queryEmpty`.
+   */
+  queryTerms: number;
+  /** True when no query was typed at all: a browse of the catalog, not a search. */
+  queryEmpty: boolean;
+};
+
+/** The query's words, as the search scores them. */
+function queryTermsOf(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/i)
+    .filter(Boolean);
+}
+
 type SearchResult = {
   total: number;
   matches: SearchMatch[];
@@ -612,10 +640,7 @@ function searchWithin(
   specs: readonly UpapiToolSpec[],
   args: { query: string; category?: string; limit: number },
 ): SearchResult {
-  const terms = args.query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean);
+  const terms = queryTermsOf(args.query);
   // An agent that already knows the slug asks for the slug. `scoreOperation`'s
   // `slug === term` tier cannot serve that request: the split above removes every
   // `-` and `.`, and every operation slug contains one, so no term can ever equal
@@ -721,6 +746,8 @@ export const SEARCH_HIGHLIGHTS: ReadonlyArray<readonly [slug: string, label: str
  */
 export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
   search: McpToolEntry;
+  /** `search.call` plus what it found, for a host that reports searches (see `SearchOutcome`). */
+  searchWithOutcome: (input: unknown) => { result: ToolCallResult; outcome: SearchOutcome };
   call: McpToolEntry;
   alwaysOn: UpapiToolSpec[];
 } {
@@ -735,6 +762,32 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
     .map(([, label]) => label)
     .join(', ');
 
+  const searchWithOutcome = (
+    input: unknown,
+  ): { result: ToolCallResult; outcome: SearchOutcome } => {
+    const args = readSearchArgs(input);
+    const { total, matches, matchedEveryTerm, widenedFromCategory } = searchSpecs(specs, args);
+    const payload = {
+      matches,
+      returned: matches.length,
+      total,
+      matchedEveryTerm,
+      ...(widenedFromCategory ? { widenedFromCategory } : {}),
+      categories,
+      next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory),
+    };
+    return {
+      result: { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] },
+      outcome: {
+        returned: matches.length,
+        total,
+        matchedEveryTerm,
+        queryTerms: queryTermsOf(args.query).length,
+        queryEmpty: args.query.trim() === '',
+      },
+    };
+  };
+
   const search: McpToolEntry = {
     name: SEARCH_OPS_TOOL_NAME,
     title: 'Search upAPI operations',
@@ -746,20 +799,8 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
     inputSchema: SEARCH_INPUT_SCHEMA,
     annotations: SEARCH_ANNOTATIONS,
     tier: 'read',
-    call: async (input: unknown): Promise<ToolCallResult> => {
-      const args = readSearchArgs(input);
-      const { total, matches, matchedEveryTerm, widenedFromCategory } = searchSpecs(specs, args);
-      const payload = {
-        matches,
-        returned: matches.length,
-        total,
-        matchedEveryTerm,
-        ...(widenedFromCategory ? { widenedFromCategory } : {}),
-        categories,
-        next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory),
-      };
-      return { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] };
-    },
+    // `async` so bad input is a rejected promise, as every entry's `call` promises.
+    call: async (input: unknown): Promise<ToolCallResult> => searchWithOutcome(input).result,
   };
 
   const call: McpToolEntry = {
@@ -795,5 +836,5 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
     (spec): spec is UpapiToolSpec => spec !== undefined,
   );
 
-  return { search, call, alwaysOn };
+  return { search, searchWithOutcome, call, alwaysOn };
 }

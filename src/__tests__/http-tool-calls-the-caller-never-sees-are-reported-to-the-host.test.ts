@@ -60,7 +60,92 @@ describe('a catalog search', () => {
       kind: 'search',
       isError: false,
       mode: 'compact',
+      search: expect.objectContaining({ matchedEveryTerm: true, queryTerms: 1 }),
     });
+  });
+
+  it('reports the same counts the answer carries, and never the query', async () => {
+    const onToolCallOutsideCaller = vi.fn();
+
+    const result = await call(
+      SEARCH_OPS_TOOL_NAME,
+      { query: 'github repository', limit: 2 },
+      { onToolCallOutsideCaller },
+    );
+
+    const answer = JSON.parse(result.content[0]!.text) as { returned: number; total: number };
+    expect(answer.returned).toBe(2);
+    expect(answer.total).toBeGreaterThan(2);
+    const reported = onToolCallOutsideCaller.mock.calls[0]![0] as { search: unknown };
+    expect(reported.search).toEqual({
+      returned: answer.returned,
+      total: answer.total,
+      matchedEveryTerm: true,
+      queryTerms: 2,
+      queryEmpty: false,
+    });
+    expect(JSON.stringify(reported)).not.toMatch(/github|repository/);
+  });
+
+  it('reports a search that found nothing as total 0', async () => {
+    const onToolCallOutsideCaller = vi.fn();
+
+    await call(SEARCH_OPS_TOOL_NAME, { query: 'zzqx vvkw' }, { onToolCallOutsideCaller });
+
+    expect(onToolCallOutsideCaller).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'search',
+        search: {
+          returned: 0,
+          total: 0,
+          matchedEveryTerm: false,
+          queryTerms: 2,
+          queryEmpty: false,
+        },
+      }),
+    );
+  });
+
+  it('reports a search with only near matches as not matching every word', async () => {
+    const onToolCallOutsideCaller = vi.fn();
+
+    await call(
+      SEARCH_OPS_TOOL_NAME,
+      { query: 'find restaurants near me with reviews' },
+      { onToolCallOutsideCaller },
+    );
+
+    const reported = onToolCallOutsideCaller.mock.calls[0]![0] as {
+      search: { total: number; matchedEveryTerm: boolean };
+    };
+    expect(reported.search.matchedEveryTerm).toBe(false);
+    expect(reported.search.total).toBeGreaterThan(0);
+  });
+
+  it('reports an empty query as a browse: no words, every operation', async () => {
+    const onToolCallOutsideCaller = vi.fn();
+
+    await call(SEARCH_OPS_TOOL_NAME, { query: '' }, { onToolCallOutsideCaller });
+
+    const reported = onToolCallOutsideCaller.mock.calls[0]![0] as {
+      search: { total: number; matchedEveryTerm: boolean; queryTerms: number; queryEmpty: boolean };
+    };
+    expect(reported.search.queryEmpty).toBe(true);
+    expect(reported.search.queryTerms).toBe(0);
+    expect(reported.search.matchedEveryTerm).toBe(true);
+    expect(reported.search.total).toBeGreaterThan(0);
+  });
+
+  it('tells a query in another script from a browse: no scorable words, but not empty', async () => {
+    const onToolCallOutsideCaller = vi.fn();
+
+    await call(SEARCH_OPS_TOOL_NAME, { query: '天气' }, { onToolCallOutsideCaller });
+
+    const reported = onToolCallOutsideCaller.mock.calls[0]![0] as {
+      search: { queryTerms: number; queryEmpty: boolean };
+    };
+    expect(reported.search).toMatchObject({ queryTerms: 0, queryEmpty: false });
+    expect(JSON.stringify(reported)).not.toContain('天气');
   });
 
   it('is reported as refused when the grant cannot search', async () => {
