@@ -1,5 +1,9 @@
 import { readRequestBody } from '@modelcontextprotocol/sdk/server/requestBody.js';
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
+import { MODERN_PROTOCOL_VERSION } from './modern-era.js';
+
+/** Every version served: 2026-07-28 through the modern bridge, the rest through the 1.x SDK. */
+const SERVED_PROTOCOL_VERSIONS = [MODERN_PROTOCOL_VERSION, ...SUPPORTED_PROTOCOL_VERSIONS];
 
 /**
  * The MCP 2026-07-28 answer to a request for a protocol version this server does
@@ -13,6 +17,9 @@ import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js'
  * connected, consented and got no tools. The spec's answer is HTTP 400 with an
  * `UnsupportedProtocolVersionError` (-32022) listing the versions the server
  * speaks in `data.supported`, which tells the client to retry on one of them.
+ *
+ * 2026-07-28 itself is SERVED (./modern-era.ts, through the 2.x SDK), so it is never refused here and
+ * `data.supported` leads with it. Only a revision nobody serves gets this answer.
  *
  * Left to the SDK untouched, exactly as before: no header (or an empty one), a
  * supported version, an `initialize` anywhere in the body (it carries its version
@@ -61,7 +68,7 @@ export async function refuseUnsupportedProtocolVersion(
   request: Request,
 ): Promise<ProtocolVersionRefusal | null> {
   const requested = request.headers.get('mcp-protocol-version');
-  if (!requested || SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) return null;
+  if (!requested || SERVED_PROTOCOL_VERSIONS.includes(requested)) return null;
 
   const messages = await readMessages(request);
   if (messages === null) return null;
@@ -82,7 +89,7 @@ export async function refuseUnsupportedProtocolVersion(
         error: {
           code: UNSUPPORTED_PROTOCOL_VERSION_CODE,
           message: `Unsupported protocol version: ${requested}`,
-          data: { supported: SUPPORTED_PROTOCOL_VERSIONS, requested },
+          data: { supported: SERVED_PROTOCOL_VERSIONS, requested },
         },
       },
       { status: 400 },

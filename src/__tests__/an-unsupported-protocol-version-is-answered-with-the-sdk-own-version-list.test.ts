@@ -14,13 +14,16 @@ import { handleUpapiMcpRequest, type Caller } from '../http.js';
 
 const caller: Caller = vi.fn(async () => ({ ok: true }));
 
+/** A revision nobody serves. 2026-07-28 itself is served: see a-client-that-only-speaks-2026-07-28. */
+const UNSERVED = '2030-01-01';
+
 function discover(body: string): Request {
   return new Request('https://app.upapi.io/api/mcp', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': '2026-07-28',
+      'mcp-protocol-version': UNSERVED,
     },
     body,
   });
@@ -34,7 +37,7 @@ const SERVER_DISCOVER = JSON.stringify({
 });
 
 describe('a request for a protocol version the SDK does not speak', () => {
-  it("lists exactly the SDK's supported versions and reports the refusal once", async () => {
+  it("lists 2026-07-28 and then exactly the SDK's supported versions, and reports the refusal once", async () => {
     const onUnsupportedProtocolVersion = vi.fn();
 
     const res = await handleUpapiMcpRequest(discover(SERVER_DISCOVER), {
@@ -45,9 +48,9 @@ describe('a request for a protocol version the SDK does not speak', () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: number; data: { supported: unknown } } };
     expect(body.error.code).toBe(-32022);
-    expect(body.error.data.supported).toEqual(SUPPORTED_PROTOCOL_VERSIONS);
+    expect(body.error.data.supported).toEqual(['2026-07-28', ...SUPPORTED_PROTOCOL_VERSIONS]);
     expect(onUnsupportedProtocolVersion).toHaveBeenCalledTimes(1);
-    expect(onUnsupportedProtocolVersion).toHaveBeenCalledWith('2026-07-28', 'server/discover');
+    expect(onUnsupportedProtocolVersion).toHaveBeenCalledWith(UNSERVED, 'server/discover');
   });
 
   it('answers exactly the same when the hook throws', async () => {

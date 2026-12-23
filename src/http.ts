@@ -16,6 +16,7 @@ import { parseToolMode, selectListedTools, type McpToolMode } from './table.js';
 import { createAccountToolEntries, type AccountCaller } from './account-tools.js';
 import type { Tier } from './tiers.js';
 import { SERVER_ICONS, SERVER_NAME, SERVER_VERSION } from './meta.js';
+import { isModernEra, serveModernEra } from './modern-era.js';
 import { refuseUnsupportedProtocolVersion } from './protocol-version.js';
 
 /**
@@ -335,84 +336,98 @@ export async function handleUpapiMcpRequest(
     accountTools: accountEntries,
   }).filter((tool) => !unlisted?.has(tool.name));
 
-  const server = new Server(
-    {
-      name: options.name ?? SERVER_NAME,
-      title: options.name ?? SERVER_NAME,
-      version: options.version ?? SERVER_VERSION,
-      icons: SERVER_ICONS,
-    },
-    {
+  const serverInfo = {
+    name: options.name ?? SERVER_NAME,
+    title: options.name ?? SERVER_NAME,
+    version: options.version ?? SERVER_VERSION,
+    icons: SERVER_ICONS,
+  };
+
+  // One low-level server holding this request's tools. Built here, not inline, because TWO transports
+  // build it: the 2025-era streamable transport below, and the 2026-07-28 bridge (./modern-era.ts),
+  // which forwards its `tools/list` and `tools/call` to a fresh one per call. Both therefore run the
+  // same handlers, tool tables, tier checks and telemetry hooks, so the protocol revision can never
+  // change what a caller may reach.
+  const buildServer = (): Server => {
+    const server = new Server(serverInfo, {
       capabilities: { tools: {} },
       ...(options.instructions ? { instructions: options.instructions } : {}),
-    },
-  );
+    });
 
-  server.setRequestHandler(ListToolsRequestSchema, () => {
-    reportToolsListed(options.onToolsListed, { count: listed.length, mode });
-    return {
-      tools: listed.map((spec) => ({
-        name: spec.name,
-        title: spec.title,
-        description: spec.description,
-        inputSchema: spec.inputSchema,
-        // The four behavioural hints go on the wire so a client deciding whether
-        // it may run a tool unattended reads upAPI's own declaration
-        // (OPERATION_ANNOTATIONS in ./tools.ts) instead of inferring one from the
-        // tool's name. Copied rather than passed by reference because one
-        // annotations object is shared by every operation in its class, and a
-        // handler downstream that mutated it would relabel all of them.
-        annotations: { ...spec.annotations },
-      })),
-    };
-  });
+    server.setRequestHandler(ListToolsRequestSchema, () => {
+      reportToolsListed(options.onToolsListed, { count: listed.length, mode });
+      return {
+        tools: listed.map((spec) => ({
+          name: spec.name,
+          title: spec.title,
+          description: spec.description,
+          inputSchema: spec.inputSchema,
+          // The four behavioural hints go on the wire so a client deciding whether
+          // it may run a tool unattended reads upAPI's own declaration
+          // (OPERATION_ANNOTATIONS in ./tools.ts) instead of inferring one from the
+          // tool's name. Copied rather than passed by reference because one
+          // annotations object is shared by every operation in its class, and a
+          // handler downstream that mutated it would relabel all of them.
+          annotations: { ...spec.annotations },
+        })),
+      };
+    });
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const name = req.params.name;
-    const args = req.params.arguments ?? {};
-    const outsideCaller = (
-      kind: ToolCallOutsideCaller['kind'],
-      result: ToolCallResult,
-      searchOutcome?: SearchOutcome,
-    ): ToolCallResult => {
-      reportToolCallOutsideCaller(options.onToolCallOutsideCaller, {
-        name,
-        kind,
-        isError: result.isError === true,
-        mode,
-        ...(searchOutcome ? { search: searchOutcome } : {}),
-      });
-      return result;
-    };
+    server.setRequestHandler(CallToolRequestSchema, async (req) => {
+      const name = req.params.name;
+      const args = req.params.arguments ?? {};
+      const outsideCaller = (
+        kind: ToolCallOutsideCaller['kind'],
+        result: ToolCallResult,
+        searchOutcome?: SearchOutcome,
+      ): ToolCallResult => {
+        reportToolCallOutsideCaller(options.onToolCallOutsideCaller, {
+          name,
+          kind,
+          isError: result.isError === true,
+          mode,
+          ...(searchOutcome ? { search: searchOutcome } : {}),
+        });
+        return result;
+      };
 
-    if (name === SEARCH_OPS_TOOL_NAME) {
-      if (!canSearch) return outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
-      const { result, outcome } = searchWithOutcome(args);
-      return outsideCaller('search', result, outcome);
-    }
-    if (name === CALL_OP_TOOL_NAME) {
-      return canExecute
-        ? call.call(args)
-        : outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
-    }
+      if (name === SEARCH_OPS_TOOL_NAME) {
+        if (!canSearch) return outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
+        const { result, outcome } = searchWithOutcome(args);
+        return outsideCaller('search', result, outcome);
+      }
+      if (name === CALL_OP_TOOL_NAME) {
+        return canExecute
+          ? call.call(args)
+          : outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
+      }
 
-    const accountTool = accountByName.get(name);
-    if (accountTool) return outsideCaller('account', await accountTool.call(args));
+      const accountTool = accountByName.get(name);
+      if (accountTool) return outsideCaller('account', await accountTool.call(args));
 
-    const spec = byName.get(name);
-    // A tool the caller cannot see is reported as a failed CALL, not a protocol
-    // error, and the text says nothing about why it is absent — the tool table
-    // is already filtered to what this caller may invoke.
-    if (!spec) {
-      reportUnknownTool(options.onUnknownTool, name, mode);
-      return toolNotFound(name);
-    }
-    // A REAL tool withheld for lack of authorization says so, unlike an absent
-    // one: this caller holds the token, so naming the reason costs no secret and
-    // is the difference between "fix your grant" and "upAPI is broken".
-    if (!canExecute) return outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
-    return spec.call(args);
-  });
+      const spec = byName.get(name);
+      // A tool the caller cannot see is reported as a failed CALL, not a protocol
+      // error, and the text says nothing about why it is absent — the tool table
+      // is already filtered to what this caller may invoke.
+      if (!spec) {
+        reportUnknownTool(options.onUnknownTool, name, mode);
+        return toolNotFound(name);
+      }
+      // A REAL tool withheld for lack of authorization says so, unlike an absent
+      // one: this caller holds the token, so naming the reason costs no secret and
+      // is the difference between "fix your grant" and "upAPI is broken".
+      if (!canExecute) return outsideCaller('refused', toolForbidden(EXECUTE_FORBIDDEN_MESSAGE));
+      return spec.call(args);
+    });
+    return server;
+  };
+
+  // MCP 2026-07-28 (claude.ai's Claude-User speaks only that): served by the 2.x SDK over the same
+  // server, after the host has authenticated. Everything else takes the 2025-era transport below.
+  if (await isModernEra(request)) {
+    return serveModernEra(request, buildServer, serverInfo, options.instructions);
+  }
+  const server = buildServer();
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
