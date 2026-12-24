@@ -122,6 +122,19 @@ export type McpHttpOptions = CreateToolsOptions & {
    * list. Observability only, like the other hooks: anything it throws is swallowed.
    */
   onToolsListed?: ((listed: ToolsListed) => void) | undefined;
+  /**
+   * Called when the 2026-07-28 handler reports an error. Without it such an error is a console
+   * line only, so a client failing after a successful `server/discover` leaves no trace. The Error
+   * is the SDK's own and may carry request text in its message: report its name and code, never
+   * the message. Observability only.
+   */
+  onModernEraError?: ((error: Error, protocolVersion: string) => void) | undefined;
+  /**
+   * Called when a 2026-07-28 `server/discover` is answered, the modern path's only connection
+   * step (it leaves no other trace: no `initialize`, and `tools/list` may never follow).
+   * Observability only.
+   */
+  onModernDiscover?: ((protocolVersion: string) => void) | undefined;
 };
 
 /** A `tools/list` answer (see `onToolsListed`). */
@@ -425,7 +438,10 @@ export async function handleUpapiMcpRequest(
   // MCP 2026-07-28 (claude.ai's Claude-User speaks only that): served by the 2.x SDK over the same
   // server, after the host has authenticated. Everything else takes the 2025-era transport below.
   if (await isModernEra(request)) {
-    return serveModernEra(request, buildServer, serverInfo, options.instructions);
+    return serveModernEra(request, buildServer, serverInfo, options.instructions, {
+      onError: options.onModernEraError,
+      onDiscover: options.onModernDiscover,
+    });
   }
   const server = buildServer();
 

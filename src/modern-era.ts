@@ -52,6 +52,22 @@ const BRIDGED_CALL_TIMEOUT_MS = 5 * 60 * 1000;
 /** Builds the v1 server holding this request's tools, handlers installed, not yet connected. */
 export type BuildServer = () => Server;
 
+/** Host observers for the modern path. Observability only: a hook that throws never changes an answer. */
+export type ModernEraHooks = {
+  /** The 2.x handler reported an error (what used to be only a console line). */
+  onError?: ((error: Error, protocolVersion: string) => void) | undefined;
+  /** A `server/discover` was answered (status below 400). Fires once per answered discover. */
+  onDiscover?: ((protocolVersion: string) => void) | undefined;
+};
+
+function observe(run: () => void): void {
+  try {
+    run();
+  } catch {
+    // Observability must not be able to fail a request.
+  }
+}
+
 function messageField(message: unknown, field: string): unknown {
   return typeof message === 'object' && message !== null ? Reflect.get(message, field) : undefined;
 }
@@ -181,7 +197,11 @@ function serveModernEraRequest(
   buildServer: BuildServer,
   serverInfo: Implementation,
   instructions: string | undefined,
+  hooks: ModernEraHooks,
 ): Promise<Response> {
+  // A modern client mirrors the JSON-RPC method in `Mcp-Method` and the handler refuses a request whose
+  // header and body disagree, so the header is enough to tell a discover without parsing the body twice.
+  const discover = req.method === 'POST' && req.headers.get('mcp-method') === 'server/discover';
   // One handler per request, which is also what the v2 SDK expects: its factory builds a fresh server
   // each time it is called.
   const handler = createMcpHandler(() => buildBridgeServer(buildServer, serverInfo, instructions), {
@@ -190,9 +210,15 @@ function serveModernEraRequest(
     responseMode: 'sse',
     onerror: (error) => {
       console.warn('[upapi:mcp-modern-era-error]', error);
+      observe(() => hooks.onError?.(error, MODERN_PROTOCOL_VERSION));
     },
   });
-  return handler.fetch(req);
+  return handler.fetch(req).then((response) => {
+    if (discover && response.status < 400) {
+      observe(() => hooks.onDiscover?.(MODERN_PROTOCOL_VERSION));
+    }
+    return response;
+  });
 }
 
 /**
@@ -210,6 +236,7 @@ export function serveModernEra(
   buildServer: BuildServer,
   serverInfo: Implementation,
   instructions: string | undefined,
+  hooks: ModernEraHooks = {},
 ): Promise<Response> {
-  return serveModernEraRequest(req, buildServer, serverInfo, instructions);
+  return serveModernEraRequest(req, buildServer, serverInfo, instructions, hooks);
 }
