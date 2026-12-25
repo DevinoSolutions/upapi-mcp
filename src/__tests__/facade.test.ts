@@ -133,6 +133,40 @@ describe('search_ops discovers exactly what this connection may run', () => {
     };
   }
 
+  // 2026-12-24: text with no a-z or 0-9 word used to be scored like an empty query, so a
+  // request in another script came back with every operation and "matched every word".
+  it.each(['天气', 'レストラン', '???'])(
+    'answers %s with nothing and asks for English words, never the whole catalog',
+    async (query) => {
+      const found = await search({ query });
+      expect(found).toMatchObject({ returned: 0, total: 0, matchedEveryTerm: false });
+      expect(found.matches).toEqual([]);
+      expect(found.next).toContain('English');
+    },
+  );
+
+  it('still browses everything on an empty or blank query', async () => {
+    for (const query of ['', '   ']) {
+      const found = await search({ query });
+      expect(found.total).toBeGreaterThan(10);
+      expect(found.next).not.toContain('English');
+    }
+  });
+
+  it('scores the readable words of a mixed-script query', async () => {
+    const found = await search({ query: '天气 github' });
+    expect(found.total).toBeGreaterThan(0);
+    expect(found.matches.every((m) => m.slug.includes('github'))).toBe(true);
+  });
+
+  it('does not widen unreadable text out of a category into the whole catalog', async () => {
+    const category = (await search({ query: '' })).categories[0]!;
+    const found = await search({ query: '天气', category });
+    expect(found).toMatchObject({ returned: 0, total: 0 });
+    expect(found.widenedFromCategory).toBeUndefined();
+    expect(found.next).toContain('English');
+  });
+
   it('finds an operation by an intent word rather than by its slug', async () => {
     const found = await search({ query: 'repository stars' });
     expect(found.matches.map((m) => m.slug)).toContain('github-repo.get');

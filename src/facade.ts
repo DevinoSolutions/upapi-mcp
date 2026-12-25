@@ -28,6 +28,7 @@ import { renderDenial } from './denial.js';
 // definition of each name.
 export { CALL_OP_TOOL_NAME, SEARCH_OPS_TOOL_NAME } from './tool-names.js';
 import { CALL_OP_TOOL_NAME, SEARCH_OPS_TOOL_NAME } from './tool-names.js';
+import { hasNoScorableWord, queryTermsOf, SEARCH_IN_ENGLISH_HINT } from './query-terms.js';
 
 /**
  * The operations that stay on the tool table as full tools in compact mode.
@@ -590,21 +591,13 @@ export type SearchOutcome = {
   /** False when nothing matched every word and the answer is the closest matches. */
   matchedEveryTerm: boolean;
   /**
-   * Words the search could score. Only a-z and 0-9 count, so a query in another script
-   * ("天气") has 0 and is answered like a browse: read it together with `queryEmpty`.
+   * Words the search could score. Only a-z and 0-9 count (accents are folded), so a query in
+   * another script ("天气") has 0 and matches nothing: read it together with `queryEmpty`.
    */
   queryTerms: number;
   /** True when no query was typed at all: a browse of the catalog, not a search. */
   queryEmpty: boolean;
 };
-
-/** The query's words, as the search scores them. */
-function queryTermsOf(query: string): string[] {
-  return query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean);
-}
 
 type SearchResult = {
   total: number;
@@ -640,6 +633,9 @@ function searchWithin(
   specs: readonly UpapiToolSpec[],
   args: { query: string; category?: string; limit: number },
 ): SearchResult {
+  // Text with no scorable word is not a browse: answering it with every operation told the
+  // agent that the whole catalog matched a request the search could not read.
+  if (hasNoScorableWord(args.query)) return { total: 0, matches: [], matchedEveryTerm: false };
   const terms = queryTermsOf(args.query);
   // An agent that already knows the slug asks for the slug. `scoreOperation`'s
   // `slug === term` tier cannot serve that request: the split above removes every
@@ -696,8 +692,10 @@ function searchNextStep(
   returned: number,
   matchedEveryTerm: boolean,
   widenedFromCategory?: string,
+  query = '',
 ): string {
   if (returned === 0) {
+    if (hasNoScorableWord(query)) return SEARCH_IN_ENGLISH_HINT;
     return 'No operation matched. Try fewer or broader words, or an empty query to browse everything.';
   }
   const run = `Run one with ${CALL_OP_TOOL_NAME}: { "slug": "<slug>", "input": { … } }`;
@@ -774,7 +772,7 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
       matchedEveryTerm,
       ...(widenedFromCategory ? { widenedFromCategory } : {}),
       categories,
-      next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory),
+      next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory, args.query),
     };
     return {
       result: { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] },

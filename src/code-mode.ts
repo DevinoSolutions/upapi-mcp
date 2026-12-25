@@ -15,6 +15,7 @@ import {
   DEFAULT_CODE_MODE_CPU_BUDGET_MS,
 } from './code-mode-cpu-budget.js';
 import { toToolFailure } from './errors.js';
+import { hasNoScorableWord, queryTermsOf } from './query-terms.js';
 import { createUpapiToolSpecs, type CreateToolsOptions, type UpapiToolSpec } from './tools.js';
 
 /**
@@ -219,11 +220,10 @@ const executeTypescriptInputSchema = z.object({
  * `search_tools` only needs a match/no-match decision, not a ranked score.
  */
 function matchesQuery(spec: UpapiToolSpec, query: string | undefined): boolean {
-  const terms = (query ?? '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean);
-  if (terms.length === 0) return true;
+  const terms = queryTermsOf(query ?? '');
+  // Text with no scorable word (another script, punctuation) matches nothing; only an
+  // absent or blank query lists everything.
+  if (terms.length === 0) return !hasNoScorableWord(query ?? '');
   const haystack = [spec.slug, spec.title, spec.summary, spec.category, ...spec.tags]
     .join(' ')
     .toLowerCase();
