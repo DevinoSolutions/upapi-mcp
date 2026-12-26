@@ -693,12 +693,17 @@ function searchNextStep(
   matchedEveryTerm: boolean,
   widenedFromCategory?: string,
   query = '',
+  canExecute = true,
 ): string {
   if (returned === 0) {
     if (hasNoScorableWord(query)) return SEARCH_IN_ENGLISH_HINT;
     return 'No operation matched. Try fewer or broader words, or an empty query to browse everything.';
   }
-  const run = `Run one with ${CALL_OP_TOOL_NAME}: { "slug": "<slug>", "input": { … } }`;
+  const call = `${CALL_OP_TOOL_NAME}: { "slug": "<slug>", "input": { … } }`;
+  const run = canExecute
+    ? `Run one with ${call}`
+    : 'This connection may read but not run operations yet. Call request_scopes with ' +
+      `{ "tiers": ["write"] } and give the user its link. Once they approve, run one with ${call}`;
   const widened = widenedFromCategory
     ? `Nothing in the "${widenedFromCategory}" category matched, so these come from every category. `
     : '';
@@ -742,7 +747,10 @@ export const SEARCH_HIGHLIGHTS: ReadonlyArray<readonly [slug: string, label: str
  * both meta-tools inherit that scope by construction rather than by re-applying
  * the same rules a second time and risking a different answer.
  */
-export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
+export function createFacadeEntries(
+  specs: readonly UpapiToolSpec[],
+  { canExecute = true }: { canExecute?: boolean } = {},
+): {
   search: McpToolEntry;
   /** `search.call` plus what it found, for a host that reports searches (see `SearchOutcome`). */
   searchWithOutcome: (input: unknown) => { result: ToolCallResult; outcome: SearchOutcome };
@@ -772,7 +780,13 @@ export function createFacadeEntries(specs: readonly UpapiToolSpec[]): {
       matchedEveryTerm,
       ...(widenedFromCategory ? { widenedFromCategory } : {}),
       categories,
-      next: searchNextStep(matches.length, matchedEveryTerm, widenedFromCategory, args.query),
+      next: searchNextStep(
+        matches.length,
+        matchedEveryTerm,
+        widenedFromCategory,
+        args.query,
+        canExecute,
+      ),
     };
     return {
       result: { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] },

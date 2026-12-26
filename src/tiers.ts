@@ -19,11 +19,14 @@ export type Tier = (typeof TIERS)[number];
 export const ALL_TIERS: ReadonlySet<Tier> = new Set(TIERS);
 
 /**
- * The tiers that only run and read catalog operations. This is what a connection with NO recorded
- * tier choice gets, and what a legacy unscoped API key (`['*']` or `[]`) maps to: account powers
+ * The tiers that only run and read catalog operations. This is what a new API key gets unless
+ * told otherwise, and what a legacy unscoped one (`['*']` or `[]`) maps to: account powers
  * (billing, team, keys, deletion, ...) are always an explicit, recorded opt-in, never a default.
  */
 export const OPERATION_TIERS: ReadonlySet<Tier> = new Set<Tier>(['read', 'write']);
+
+/** What a connected app may do while no choice of the person is recorded: read, nothing more. */
+export const UNRECORDED_GRANT_TIERS: ReadonlySet<Tier> = new Set<Tier>(['read']);
 
 export const TIER_LABEL: Record<Tier, string> = {
   read: 'Read your data',

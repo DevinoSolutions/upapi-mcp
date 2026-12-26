@@ -498,14 +498,25 @@ describe('annotations state what the meta-tools do', () => {
 });
 
 describe('authorization narrows the table, in both modes', () => {
-  it('shows a caller without execute rights only search_ops', async () => {
+  it('shows a caller without execute rights no operation, only the two meta-tools', async () => {
     const compact = await listTools('', { canExecute: false });
-    expect(compact.tools.map((t) => t.name)).toEqual([SEARCH_OPS_TOOL_NAME]);
+    expect(compact.tools.map((t) => t.name)).toEqual([SEARCH_OPS_TOOL_NAME, CALL_OP_TOOL_NAME]);
 
     // Full mode too: listing per-op tools a caller may not run would be a lie
     // with a tool call's worth of latency attached to discovering it.
     const full = await listTools('?tools=full', { canExecute: false });
     expect(full.tools.map((t) => t.name)).toEqual([SEARCH_OPS_TOOL_NAME]);
+  });
+
+  it('tells a caller without execute rights in the search answer how to get them', async () => {
+    for (const query of ['web search', 'web search zzzunmatched']) {
+      const refused = await callTool(SEARCH_OPS_TOOL_NAME, { query }, { canExecute: false });
+      const { next } = JSON.parse(refused.content[0]!.text) as { next: string };
+      expect(next).toContain('request_scopes with { "tiers": ["write"] }');
+
+      const allowed = await callTool(SEARCH_OPS_TOOL_NAME, { query });
+      expect(allowed.content[0]?.text).not.toContain('request_scopes');
+    }
   });
 
   it('refuses execution by any route when execute rights are absent', async () => {

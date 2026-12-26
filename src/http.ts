@@ -67,7 +67,7 @@ export type McpHttpOptions = CreateToolsOptions & {
   /** Overrides the `?tools=` query parameter. Defaults to `resolveToolMode(request)`. */
   mode?: McpToolMode | undefined;
   /**
-   * Whether this caller may RUN operations. False hides every executable tool
+   * Whether this caller may RUN operations. False lists no operation
    * and refuses a call to one; the host decides what that means (upAPI maps it
    * to the access token's `ops:execute` scope). Defaults to true so a host that
    * has no scope model is unaffected.
@@ -333,7 +333,7 @@ export async function handleUpapiMcpRequest(
   const canExecute = options.canExecute ?? true;
   const canSearch = options.canSearch ?? true;
   const mode = options.mode ?? resolveToolMode(request);
-  const { searchWithOutcome, call } = createFacadeEntries(specs);
+  const { searchWithOutcome, call } = createFacadeEntries(specs, { canExecute });
 
   // What tools/list ADVERTISES. Dispatch below is deliberately wider — see
   // `selectListedTools`, which owns this decision for both transports.

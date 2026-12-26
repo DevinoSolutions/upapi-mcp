@@ -40,7 +40,7 @@ export function parseToolMode(value: string | null | undefined): McpToolMode | u
 
 export type SelectListedToolsOptions = {
   mode: McpToolMode;
-  /** Whether this caller may RUN operations. False hides every executable tool. */
+  /** Whether this caller may RUN operations. False hides every operation; see `call_op` below. */
   canExecute: boolean;
   /** Whether this caller may SEARCH the catalog. */
   canSearch: boolean;
@@ -64,13 +64,13 @@ export function selectListedTools(
 ): McpToolEntry[] {
   const { mode, canExecute, canSearch } = options;
   const account = options.accountTools ?? [];
-  const { search, call, alwaysOn } = createFacadeEntries(specs);
+  const { search, call, alwaysOn } = createFacadeEntries(specs, { canExecute });
 
   if (!canExecute) {
-    // Nothing executable may be advertised. Whichever mode was asked for, the
-    // search facade is all that is left — listing tools this caller cannot run
-    // would cost a tool call to discover the refusal.
-    return [...(canSearch ? [search] : []), ...account];
+    // The default table keeps `call_op`, which refuses with the `request_scopes` step:
+    // a client reads the table once, so it could not appear after the approval.
+    const run = mode === 'compact' && canSearch ? [call] : [];
+    return [...(canSearch ? [search] : []), ...run, ...account];
   }
 
   if (mode === 'full') {

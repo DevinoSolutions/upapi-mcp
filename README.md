@@ -256,7 +256,7 @@ import { handleUpapiMcpRequest, type Caller } from '@upapi/mcp/http';
 await handleUpapiMcpRequest(request, {
   caller,
   // mode defaults to the request's own `?tools=` parameter (compact unless `full`/`directory`)
-  canExecute: true, // false hides every executable tool and refuses a call to one
+  canExecute: true, // false lists no operation and refuses a call to one
   canSearch: true, // false hides `search_ops`
 });
 ```
