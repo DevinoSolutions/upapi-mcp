@@ -1,5 +1,11 @@
 import { OPERATIONS, type OperationMeta, type OperationSlug } from '@upapi/sdk';
 import { formatToolFailure, toToolFailure } from './errors.js';
+import {
+  describeFileOperation,
+  FILE_OPERATIONS,
+  linkInput,
+  renderFileAnswer,
+} from './file-results.js';
 import type { Tier } from './tiers.js';
 
 /**
@@ -34,10 +40,14 @@ export type ToolFilter = (op: OperationMeta) => boolean;
 export type CreateToolsOptions = {
   caller: Caller;
   filter?: ToolFilter | undefined;
+  /** False for a host that reads text blocks only: a picture is then handed over as a link. */
+  attachPictures?: boolean | undefined;
 };
 
 /** MCP `CallToolResult` content, kept structural so no SDK type is needed here. */
-export type ToolContent = { type: 'text'; text: string };
+export type ToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
 export type ToolCallResult = { content: ToolContent[]; isError?: boolean };
 
 /**
@@ -693,15 +703,20 @@ function jsonText(value: unknown): string {
  * rather than as a contract we would break on someone else's bad day.
  */
 export function createUpapiToolSpecs(options: CreateToolsOptions): UpapiToolSpec[] {
-  const { caller, filter } = options;
+  const { caller, filter, attachPictures = true } = options;
   const ops = filter ? OPERATIONS.filter(filter) : OPERATIONS;
 
-  return ops.map((op) => {
-    const execute = async (input: unknown): Promise<unknown> => caller(op.slug, input ?? {});
+  return ops.map((published) => {
+    const file = FILE_OPERATIONS[published.slug];
+    const op = file ? describeFileOperation(published, file) : published;
+    const execute = async (input: unknown): Promise<unknown> =>
+      caller(op.slug, file ? linkInput(file, input) : (input ?? {}));
 
     const call = async (input: unknown): Promise<ToolCallResult> => {
       try {
-        return { content: [{ type: 'text', text: jsonText(await execute(input)) }] };
+        const answer = await execute(input);
+        if (file) return await renderFileAnswer(op.slug, file, answer, { attachPictures });
+        return { content: [{ type: 'text', text: jsonText(answer) }] };
       } catch (err) {
         return {
           content: [{ type: 'text', text: formatToolFailure(op.slug, toToolFailure(err)) }],

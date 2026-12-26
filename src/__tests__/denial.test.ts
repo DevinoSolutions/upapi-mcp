@@ -6,7 +6,8 @@ describe('denial envelope', () => {
   it('renders as JSON text with isError', () => {
     const r = renderDenial(denial('NOT_FOUND', 'No such key.', { tool: 'list_api_keys' }).denial);
     expect(r.isError).toBe(true);
-    expect(JSON.parse(r.content[0]!.text)).toEqual({
+    const [block] = r.content;
+    expect(JSON.parse(block?.type === 'text' ? block.text : '')).toEqual({
       code: 'NOT_FOUND',
       message: 'No such key.',
       next: { tool: 'list_api_keys' },
