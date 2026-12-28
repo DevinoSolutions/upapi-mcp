@@ -583,6 +583,8 @@ export type UpapiToolSpec = {
    * twice in the agent's context.
    */
   summary: string;
+  /** What the agent must do before it calls this one (PUBLIC_WRITE_NOTICE); also inside `description`. */
+  notice?: string | undefined;
   category: string;
   /** Catalog tags, carried so `search_ops` can match on them. */
   tags: readonly string[];
@@ -731,6 +733,7 @@ export function createUpapiToolSpecs(options: CreateToolsOptions): UpapiToolSpec
       title: op.name,
       description: describe(op),
       summary: op.description,
+      notice: PUBLIC_WRITE_NOTICE[op.slug],
       category: op.category,
       tags: op.tags,
       unitWeight: op.unitWeight,

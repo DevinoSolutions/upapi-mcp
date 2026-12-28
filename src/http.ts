@@ -11,6 +11,7 @@ import {
   SEARCH_FORBIDDEN_MESSAGE,
   SEARCH_OPS_TOOL_NAME,
   type SearchOutcome,
+  type UnavailableOps,
 } from './facade.js';
 import { parseToolMode, selectListedTools, type McpToolMode } from './table.js';
 import { createAccountToolEntries, type AccountCaller } from './account-tools.js';
@@ -75,6 +76,8 @@ export type McpHttpOptions = CreateToolsOptions & {
   canExecute?: boolean | undefined;
   /** Whether this caller may SEARCH the catalog. Defaults to true. */
   canSearch?: boolean | undefined;
+  /** Which operations a search marks as failing right now. Absent = none is marked. */
+  unavailableOps?: UnavailableOps | undefined;
   /**
    * Tool names `tools/list` leaves out for this request, whatever the mode.
    * A presentation decision like every other listing choice here: an unlisted
@@ -202,6 +205,7 @@ export {
   SEARCH_FORBIDDEN_MESSAGE,
   type McpToolEntry,
   type SearchOutcome,
+  type UnavailableOps,
 } from './facade.js';
 
 export {
@@ -333,7 +337,10 @@ export async function handleUpapiMcpRequest(
   const canExecute = options.canExecute ?? true;
   const canSearch = options.canSearch ?? true;
   const mode = options.mode ?? resolveToolMode(request);
-  const { searchWithOutcome, call } = createFacadeEntries(specs, { canExecute });
+  const { searchWithOutcome, call } = createFacadeEntries(specs, {
+    canExecute,
+    unavailableOps: options.unavailableOps,
+  });
 
   // What tools/list ADVERTISES. Dispatch below is deliberately wider — see
   // `selectListedTools`, which owns this decision for both transports.
@@ -406,7 +413,7 @@ export async function handleUpapiMcpRequest(
 
       if (name === SEARCH_OPS_TOOL_NAME) {
         if (!canSearch) return outsideCaller('refused', toolForbidden(SEARCH_FORBIDDEN_MESSAGE));
-        const { result, outcome } = searchWithOutcome(args);
+        const { result, outcome } = await searchWithOutcome(args);
         return outsideCaller('search', result, outcome);
       }
       if (name === CALL_OP_TOOL_NAME) {

@@ -232,7 +232,24 @@ type SearchMatch = {
   category: string;
   unitWeight: number;
   parameters: ParameterSummary[];
+  /**
+   * The operation's own notice ("Ask the user to approve the exact text ..."), never clipped.
+   * The per-op table carries it in its description; an agent that only searches reads it here.
+   */
+  beforeYouCall?: string;
+  /** Only there when true: the latest runs of this operation failed on our side. */
+  unavailableNow?: true;
 };
+
+/**
+ * The slugs whose latest runs failed on our side, as the host sees it. Asked once per search and
+ * never for another call. It must answer quickly and must not throw: the search waits for it.
+ */
+export type UnavailableOps = () => Promise<ReadonlySet<string>>;
+
+/** Said once per answer that holds a marked match. */
+const UNAVAILABLE_HINT =
+  ' The latest runs of an operation marked unavailableNow failed on our side. Tell the person before you run it, and use another operation if one does the job.';
 
 /**
  * Score one operation against the query terms.
@@ -683,6 +700,7 @@ function searchWithin(
       category: spec.category,
       unitWeight: spec.unitWeight,
       parameters: summarizeParameters(spec.inputSchema),
+      ...(spec.notice ? { beforeYouCall: spec.notice } : {}),
     })),
   };
 }
@@ -749,11 +767,16 @@ export const SEARCH_HIGHLIGHTS: ReadonlyArray<readonly [slug: string, label: str
  */
 export function createFacadeEntries(
   specs: readonly UpapiToolSpec[],
-  { canExecute = true }: { canExecute?: boolean } = {},
+  {
+    canExecute = true,
+    unavailableOps,
+  }: { canExecute?: boolean; unavailableOps?: UnavailableOps | undefined } = {},
 ): {
   search: McpToolEntry;
   /** `search.call` plus what it found, for a host that reports searches (see `SearchOutcome`). */
-  searchWithOutcome: (input: unknown) => { result: ToolCallResult; outcome: SearchOutcome };
+  searchWithOutcome: (
+    input: unknown,
+  ) => Promise<{ result: ToolCallResult; outcome: SearchOutcome }>;
   call: McpToolEntry;
   alwaysOn: UpapiToolSpec[];
 } {
@@ -768,11 +791,25 @@ export function createFacadeEntries(
     .map(([, label]) => label)
     .join(', ');
 
-  const searchWithOutcome = (
+  const searchWithOutcome = async (
     input: unknown,
-  ): { result: ToolCallResult; outcome: SearchOutcome } => {
+  ): Promise<{ result: ToolCallResult; outcome: SearchOutcome }> => {
     const args = readSearchArgs(input);
-    const { total, matches, matchedEveryTerm, widenedFromCategory } = searchSpecs(specs, args);
+    const found = searchSpecs(specs, args);
+    const { total, matchedEveryTerm, widenedFromCategory } = found;
+    const unavailable = found.matches.length > 0 ? await unavailableOps?.() : undefined;
+    // Marked, not hidden and not moved: nobody is stopped from running one (it may work again), and
+    // the same query keeps its order.
+    const matches = found.matches.map((match) =>
+      unavailable?.has(match.slug) ? { ...match, unavailableNow: true as const } : match,
+    );
+    const next = searchNextStep(
+      matches.length,
+      matchedEveryTerm,
+      widenedFromCategory,
+      args.query,
+      canExecute,
+    );
     const payload = {
       matches,
       returned: matches.length,
@@ -780,13 +817,7 @@ export function createFacadeEntries(
       matchedEveryTerm,
       ...(widenedFromCategory ? { widenedFromCategory } : {}),
       categories,
-      next: searchNextStep(
-        matches.length,
-        matchedEveryTerm,
-        widenedFromCategory,
-        args.query,
-        canExecute,
-      ),
+      next: matches.some((match) => match.unavailableNow) ? `${next}${UNAVAILABLE_HINT}` : next,
     };
     return {
       result: { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] },
@@ -811,8 +842,8 @@ export function createFacadeEntries(
     inputSchema: SEARCH_INPUT_SCHEMA,
     annotations: SEARCH_ANNOTATIONS,
     tier: 'read',
-    // `async` so bad input is a rejected promise, as every entry's `call` promises.
-    call: async (input: unknown): Promise<ToolCallResult> => searchWithOutcome(input).result,
+    call: async (input: unknown): Promise<ToolCallResult> =>
+      (await searchWithOutcome(input)).result,
   };
 
   const call: McpToolEntry = {

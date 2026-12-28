@@ -81,6 +81,7 @@ export {
   SEARCH_FORBIDDEN_MESSAGE,
   SEARCH_OPS_TOOL_NAME,
   type McpToolEntry,
+  type UnavailableOps,
 } from './facade.js';
 
 export { createGatewayCaller } from './caller.js';

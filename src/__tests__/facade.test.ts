@@ -119,6 +119,47 @@ describe('?tools=full serves the original per-op table', () => {
   });
 });
 
+describe('search_ops says which operations are failing right now', () => {
+  const [failing, working] = ['google-search.post', 'web-search.post'];
+  const text = async (args: unknown, options: Parameters<typeof callTool>[2] = {}) =>
+    (await callTool(SEARCH_OPS_TOOL_NAME, args, options)).content[0]!.text;
+  type Answer = { matches: Array<{ slug: string; unavailableNow?: true }>; next: string };
+
+  it('marks it, keeps it in its place, and tells the assistant what to do', async () => {
+    const args = { query: 'search', limit: 50 };
+    const plain = JSON.parse(await text(args)) as Answer;
+    const marked = JSON.parse(
+      await text(args, { unavailableOps: async () => new Set([failing]) }),
+    ) as Answer;
+    expect(marked.matches.map((m) => m.slug)).toEqual(plain.matches.map((m) => m.slug));
+    expect(marked.matches.find((m) => m.slug === failing)?.unavailableNow).toBe(true);
+    expect(marked.matches.find((m) => m.slug === working)).toBeDefined();
+    expect(marked.matches.filter((m) => m.unavailableNow)).toHaveLength(1);
+    expect(marked.next).toContain('Tell the person before you run it');
+    expect(marked.next).toContain(CALL_OP_TOOL_NAME);
+  });
+
+  it('answers byte for byte as before when none of the matches is failing', async () => {
+    const args = { query: working };
+    const unavailableOps = async () => new Set(['some-other.get']);
+    expect(await text(args, { unavailableOps })).toBe(await text(args));
+    expect(await text(args)).not.toContain('unavailableNow');
+  });
+
+  it('asks the host only for a search that found something, and never stops a call', async () => {
+    const unavailableOps = vi.fn(async () => new Set([failing]));
+    await listTools('', { unavailableOps });
+    await text({ query: '天气' }, { unavailableOps });
+    const run = await callTool(
+      CALL_OP_TOOL_NAME,
+      { slug: failing, input: { query: 'x' } },
+      { unavailableOps },
+    );
+    expect(run.isError).toBeFalsy();
+    expect(unavailableOps).not.toHaveBeenCalled();
+  });
+});
+
 describe('search_ops discovers exactly what this connection may run', () => {
   async function search(args: unknown, options: Parameters<typeof callTool>[2] = {}) {
     const result = await callTool(SEARCH_OPS_TOOL_NAME, args, options);
@@ -383,6 +424,39 @@ describe('search_ops discovers exactly what this connection may run', () => {
     expect(verbOnly.total).toBe(0);
     const postOnly = await search({ query: 'post to zzzzznope', limit: 10 });
     expect(postOnly.total).toBe(0);
+  });
+});
+
+describe('search_ops hands on what an agent must do before it acts as the user', () => {
+  const specs = createUpapiToolSpecs({ caller: noopCaller });
+  const withNotice = specs.filter((spec) => spec.notice !== undefined);
+
+  async function matchFor(slug: string): Promise<Record<string, unknown> | undefined> {
+    const result = await callTool(SEARCH_OPS_TOOL_NAME, { query: slug });
+    const { matches } = JSON.parse(result.content[0]!.text) as {
+      matches: Array<Record<string, unknown>>;
+    };
+    return matches.find((match) => match['slug'] === slug);
+  }
+
+  it('gives a post, a message and an application their whole notice, beside the clipped text', async () => {
+    expect(withNotice.map((spec) => spec.slug)).toEqual(
+      expect.arrayContaining([
+        'reddit-oauth-post-comment.post',
+        'github-issue-comment.post',
+        'wellfound-apply.post',
+        'chatous-send-message.post',
+      ]),
+    );
+    for (const spec of withNotice) {
+      const match = await matchFor(spec.slug);
+      expect(match?.['beforeYouCall'], spec.slug).toBe(spec.notice);
+      expect(spec.description, spec.slug).toContain(spec.notice);
+    }
+  });
+
+  it('adds nothing to an operation without a notice', async () => {
+    expect(await matchFor('github-repo.get')).not.toHaveProperty('beforeYouCall');
   });
 });
 
