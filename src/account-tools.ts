@@ -148,7 +148,9 @@ This connection works in ONE of the user's workspaces at a time: that workspace'
 A refused call returns JSON with a "code" and usually a "next": the tool to call and its arguments.
 - SCOPE_MISSING: call request_scopes with the tiers in next.args. It returns a link for the user to open and approve.
 - ORG_MISMATCH with next.tool request_scopes: the user asked for another of their workspaces. Call request_scopes with { workspace } from next.args and hand the user the link. On approval this connection moves to that workspace (it does not cover both): every later call works in, and is billed to, the new one. Nothing changes until they approve.
-- CONFIRMATION_REQUIRED: tell the user what will happen, and only after they agree, repeat the call with next.args.confirmToken.`;
+- CONFIRMATION_REQUIRED: tell the user what will happen, and only after they agree, repeat the call with next.args.confirmToken.
+
+When the user has just connected or asks what upAPI can do, call get_account_summary; if it answers with firstSteps, offer those.`;
 
 export const ACCOUNT_TOOL_DEFS: readonly AccountToolDef[] = [
   // billing
